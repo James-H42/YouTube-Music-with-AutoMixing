@@ -4,7 +4,7 @@ Read this first when continuing development. It gives the state of the project, 
 organised, the rules the owner has set (with their reasons), how to build and test, and what is
 still open. Features are described for users in `README.md`; this guide does not repeat them.
 
-Last updated: 2026-11-22 (afternoon, after the v2.0 release). Update the "Status" and "Open items" sections at
+Last updated: 2026-12-16 (v3.0 committed on `dev`, before its release). Update the "Status" and "Open items" sections at
 the end of any session that changes them, and keep the rest in step with the code.
 
 ## What this is
@@ -17,7 +17,7 @@ phone), a shared queue for guests on the local network, a music-video player, bi
 output and Concerts.
 
 One Swift package, one executable target (`Sources/Metrolist`), no third-party dependencies.
-Swift 6.2 tools, Swift 5 language mode. About 37,000 lines. The app is named Metrolist+.
+Swift 6.2 tools, Swift 5 language mode. About 43,000 lines. The app is named Metrolist+.
 
 ## Working rules from the owner
 
@@ -50,10 +50,26 @@ Swift 6.2 tools, Swift 5 language mode. About 37,000 lines. The app is named Met
   - Device Connect and the shared queue are off by default, and pairing opens only on request.
   - The advertised device name must not contain the owner's name.
   - Credentials stay in the Keychain or in owner-only files, never in backups or the repository.
+- **Writing for people** (README, release notes, papers, posts; not agent-only notes like this
+  guide): edit with the `skills/unslop` skill, use US spelling in marketing text, and give every
+  credited research paper its DOI, looked up in the registry (doi.org or Zenodo), never from memory.
+  Verified DOIs: Beat This! 10.5281/zenodo.14877491; HT-Demucs 10.1109/ICASSP49357.2023.10096956.
 - **Design:** native macOS conventions with Liquid Glass. The player must not disturb a window
   tiled by macOS: never change the title bar's height while it is open (see `WindowChrome.swift`).
 
 ## Build, run and test
+
+**On a new machine** (a fresh clone has the code, the docs, `CLAUDE.md`, the writing skill in
+`skills/unslop/SKILL.md` and the Beat This! model; read the skill file directly, it isn't in
+`.claude/skills`):
+- Xcode 26 command-line tools and macOS 26 on Apple silicon; `swift build` needs nothing else.
+- The stem model (`Models/HTDemucs.mlpackage`, git-ignored, over 100 MB): make it with the steps
+  in `Tools/ml/README.md`. Without it the app runs and stems (karaoke, stem transitions) are off.
+- `Tools/ml/data/` (git-ignored: test libraries, audio, audit results, owner listening data) is
+  only on the owner's Mac. Suites that need `Tools/ml/data/libraries/mg-audit-after` or
+  `refhome-*` can't run without it; ask the owner instead of rebuilding it.
+- Marketing images: `docs/marketing/build.py` needs Apple's MacBook bezel in
+  `docs/marketing/bezel/` (see the Status section).
 
 - `swift build` builds `.build/debug/Metrolist`.
 - `Scripts/make-dist.sh` builds the release app the owner tests, `dist/Metrolist+.app`, plus
@@ -91,7 +107,8 @@ Swift 6.2 tools, Swift 5 language mode. About 37,000 lines. The app is named Met
   real Keychain items and macOS shows a password prompt that hangs it; unattended runs (the
   owner away overnight) must never get one. Set both anyway.
 - **Parallel agents:** another agent may be using the main checkout and the `/tmp/claude`
-  homes. Work in a worktree (see the owner's memory note) and on APFS clones of test homes
+  homes. Work in a worktree made from `dev`, not `origin/main` (`git worktree add -b <branch>
+  .claude/worktrees/<name> dev`, outside the sandbox), and on APFS clones of test homes
   (`cp -cR Tools/ml/data/libraries/mg-audit-after /tmp/claude/<yours>`).
 - `swift build` sometimes reports success in about 3 s without recompiling a file that was just
   edited. If a change seems missing, touch the file and build again.
@@ -108,6 +125,7 @@ All are flags to the built binary (`.build/debug/Metrolist <flag>`). Most print 
 | General | `--featuretest` (offline, needs a test home), `--probe [query]`, `--snapshot dir` (options: `--sound`, `--storage`, `--videocontrols`, `--nov19screens`) |
 | AutoMix | `--mixplan A B` (add `--samples` to look up sample links, `--debug` for detail), `--mixtest A B`, `--mixplay`, `--analyze id`, `--playnexttest`, `--videomixtest` |
 | AutoMix measurement (use `swift build -c release`) | `--mixaudit groups.csv` / `--approved` / `--pairs-file f` (with `--lookup`, `--standout x`, `--no-gate`, `--ramp 0`, `--stems`, `--features out.tsv [--augment 1.25:0,…]`), `--analysisaudit labelsDir`, `--beatmodeltest refDir`, `--dumppcm dir`; `Tools/run_audits.sh BINARY HOME OUT` runs them all |
+| 3.0 | `--localtest [--offline]` (Local Music with generated files: tags, formats, versions, matching, merge, playback, files unchanged), `--karaoketest [videoId]` (segments, joins, vocal residue, gain law; a cached song in the test home), `--ailabel query`, `--seeall artist`, `--lyricsprobe id "Title" "Artist" seconds`; window captures `METROLIST_WINDOWTEST_SHEET=welcome\|whatsNew` (with `METROLIST_WINDOWTEST_WELCOMEPAGE=0…4` to open Welcome on a later page, and `_WELCOMESIGNIN=1` to open its Google sign-in sheet, captured as `screen-sheet-welcome-inner.png`), `METROLIST_WINDOWTEST_ROUTES="localtitle:Graduation artistof:Kanye_West wrapped:2026"` |
 | Queue (live) | `--radiotest [--no-order]`: Start Radio with Autoplay on and off, Play Next and Add to Queue order, a radio replaced while loading, Autoplay's order after a Play Next song (release build, about 5 min), settings kept apart |
 | Stems | `--vocalresidue FILE [START…]` (vocal left after the deck's subtraction, measured by separating again), `--stemtest FILE START DIR` (Core ML against PyTorch with `Tools/ml/check_stems.py`, alignment with playback, removal through the deck's own code), `--mixtest A B --stems --lead 25` (a real transition with stems; `--ahead` separates first, as the player does; a short `--lead` without it exercises late stems; use the release build, because the debug build separates too slowly for stems to arrive within the overlap). Set `METROLIST_MODELS=<repo>/Models` when the binary is built outside the repository |
 | Video | `--videoplayertest [query]` (live, end to end), `--videosynctest [query]`, `--videotest query` (`METROLIST_VIDEOQUALITY=2160`), `--videotypes query`, `--typeprobe id…`, `--typerefreshtest` |
@@ -119,9 +137,11 @@ All are flags to the built binary (`.build/debug/Metrolist <flag>`). Most print 
 | Window | `METROLIST_WINDOWTEST=1` (real main window, full-screen player, tiling; prints the title bar's visible text). Add `METROLIST_WINDOWTEST_PUSH=1` to open a page first, `_CONCERTS=1` to start on the Concerts page (its toolbar buttons must stay hidden under the player), `_FULLSCREEN=1` to try macOS full screen (a test-launched app can't activate, so it doesn't engage), `_MIX="idA idB"` for a real muted transition with pictures, `_SHOWCASE="idA idB"` for the README screenshots. Pictures go to the test home: `window-*.png` (`cacheDisplay`, no glass or blur) and `screen-*.png` (the window as composited on screen, via `CGWindowListCreateImage` looked up at run time; no screen-recording permission needed for the app's own windows; `screencapture -l` fails without it) |
 | Concerts | `--concerttest [--live]` (offline: parsing, merging, ranking for London/Manchester/a region/the UK/Tokyo/Japan/New York/the US; live: Apple Maps places, MusicBrainz tours, and Ticketmaster when `METROLIST_TICKETMASTER_KEY` is set), `--snapshot dir --concerts`, `--rawpost endpoint client file 'json'` (raw InnerTube replies, for research) |
 
-**Known baseline failures:** `--playnexttest` (3 checks) and `--videomixtest` (1 check) expect
-the transition label "Sample match", but it is now "Known sample". These failures predate the
-video work and aren't regressions.
+`--playnexttest` and `--videomixtest` accept both sample labels ("Known sample" for a curated
+link, "Sample match" for one found by listening) since 2026-12-16; their old 4 failures were the
+label, not the plan. Right after a song change, `player.position` can still report the previous
+song's time for a moment, so a test that reads it must wait for the new song to start first
+(`--radiotest` step 7 does).
 
 ## Architecture
 
@@ -329,7 +349,7 @@ why it works the way it does:
 - `docs/AUTOMIX_BRANCH_MERGE_GUIDE.md` (in git): what the AutoMix branch changed, its evening
   fixes and their causes, and its after-merge checks.
 - `Tools/ml/README.md` (in git): the beat model, its conversion gotchas and its measurements.
-- `docs/automix-progress.md` (git-ignored, copied by hand): the session-by-session log of the
+- `docs/automix-progress.md` (in git since 3.0): the session-by-session log of the
   AutoMix redevelopment, with every measurement.
 - `docs/Metrolist AutoMix and Queueing - Technical Paper.pdf` (in git).
 - `Tools/ml/data/` (git-ignored, 4.3 GB plus the test libraries): audit results
@@ -337,14 +357,12 @@ why it works the way it does:
   resolutions, test audio and model checkpoints. `Tools/ml/data/libraries/` holds the test
   libraries the measurements use: `refhome-a`, `-b`, `-c` (reference songs), `mg-audit-after`
   (the 198 style-group songs, common and history pairs) and `stemhome`.
-- Also git-ignored in the main folder (moved there from the worktrees on 2026-11-22): the Python
-  environments `Tools/ml/.venv`, `.venv-convert` and `.venv-stems` (they work when run as
-  `.venv/bin/python`; use `.venv/bin/python -m pip` rather than `pip`, whose script still names
-  the old path; or remake them from `Tools/ml/requirements*.txt`), the backup of the AutoMix
-  system before the 2026-11-21 redevelopment (`.source-backup-automix-2026-11-21/`), and
-  `.source-backup-worktrees-2026-11-22/` (the merge's commit message and pull-request draft, and
-  the measurement scripts of 2026-11-22). `Models/HTDemucs.mlpackage` is in place, so stems work
-  in builds from the main folder.
+- Also git-ignored in the main folder: the Python environments `Tools/ml/.venv`, `.venv-convert`
+  and `.venv-stems` (they work when run as `.venv/bin/python`; use `.venv/bin/python -m pip`
+  rather than `pip`; on a new machine make them from `Tools/ml/requirements*.txt`).
+  `Models/HTDemucs.mlpackage` is in place, so stems work in builds from the main folder; on a new
+  machine make it with `Tools/ml/convert_demucs.py Models`. The old source backups
+  (`.source-backup-*`) were deleted on 2026-12-16; git history has the same code.
 
 ### UI (`UI/`)
 
@@ -378,15 +396,79 @@ why it works the way it does:
   - `Components/SongViews.swift`: `SongList`, where row clicks are not "chosen" except with
     `playsVideos`.
 
+## Status (2026-12-16, v3.0 ready to release)
+
+Version 3.0 was built overnight on 2026-12-15/16 on branch `v3` (from `dev` at `d596911`). The
+owner committed it onto `dev` as `69379f8` and pushed it. The release fixes after that (card
+text, icons, the welcome guide's new wording and its Sign In… button, consistency fixes, clean-up,
+final checks) are uncommitted on `dev`; `dist/Metrolist+.zip` was rebuilt from them. What 3.0 adds:
+- Fixes: menu bar player off by default (settings migration 3); the player bar's title keeps a
+  readable width; animated artist matching keeps word boundaries ("Don Toliver"); the animated
+  album cover plays only in the full-screen player and pauses when hidden or in Low Power Mode.
+- Upstream Metrolist fixes (see `docs/UPSTREAM_REVIEW_v3.md`).
+- Power: MixEngine's timer runs at 250 ms until 3 s before the mix point; the player's clock
+  has tolerance and publishes less while no window is on screen.
+- Concerts: results cached per place for a week and shown at once; Songkick's public calendar
+  pages (JSON-LD, one request every 2 s, stops for a day at the first refusal) next to MusicBrainz.
+- Lyrics: Apple Music style lines (`UI/Player/LyricsView.swift`), all sources asked at once with
+  early answers shown, Limusic and LRCLIB Lyricsfile word timing, songwriter credits,
+  "Always show background vocals". Lyric translation (Kilo AI) was removed at the owner's request.
+- Library: Recently Played and Most Played sorts, Liked and Downloaded filters, a playlist picker
+  with search, resume on launch, skipping songs YouTube Music labels as AI-generated
+  (`InnerTube/AIMusicLabel.swift`), Wrapped (see "Wrapped" below),
+  scheduled backups (`Backup/ScheduledBackup.swift`), Dock progress.
+- Wrapped, in three parts so each kind of change touches one place:
+  - When: `WrappedSchedule` in `Library/Wrapped.swift`. A year's Wrapped opens at midnight on
+    1 December (`opensOn`), Home shows its banner in December and January (`homeMonths`, after
+    `minimumPlaysForHome` plays) and History offers the latest one all year. `firstYear = 2027`
+    keeps 2026's hidden. Years and days are Gregorian in the Mac's time zone, whatever calendar
+    the Mac uses. Home redraws at midnight, so the banner appears without a relaunch.
+    `METROLIST_WRAPPED_DATE=2027-12-01` makes the schedule (only) believe that date.
+  - What the page shows: `Wrapped.figureSpecs` and `Wrapped.rankingSpecs`, one line per figure or
+    list. `WrappedView` draws whatever they and the account produce, and has no per-figure code.
+  - The YouTube Music account: `Library/WrappedAccount.swift`. Each `WrappedAccountSource` names
+    its request and parses the response into songs, figures and lists. If YouTube Music changes
+    its history page, change `HistorySource.parse`; to read a new page (its own Recap, if apps can
+    get it), add a source to `WrappedAccount.sources`. A response a source doesn't understand
+    gives nothing, so it hides that part of Wrapped instead of breaking the page.
+  - The year's tally: `Library/ListeningLog.swift` (`listening-YYYY.json`, kept in backups).
+  - `--featuretest` checks every year from 2027 to 2060, other calendars, the tables and the
+    history parser on a saved and a changed response.
+- Local Music (`LocalLibrary/`): see the architecture notes in `LocalLibrary.swift`. The SQLite
+  index is `local-library.sqlite`; song ids are `local:<hash of path>`; release ids `LOCAL:<hash>`.
+- Welcome and What's New sheets (`UI/Onboarding.swift`), Help menu items, `AppIdentity.version`.
+- macOS 27: accent-tinted sidebar icons, the Apple artist logo in the artist hero, a Concerts Near
+  You shelf on Home.
+- Karaoke (`Mix/Karaoke.swift`, `UI/Player/KaraokeButton.swift`).
+
+Test homes share one settings suite (`app.metrolist.mac.automix.tests`), so a setting saved by
+one test run (Local Music folders, for one) is seen by the next. `--localtest` clears its folders. The suite now has
+`animatedAlbumCovers` and `animatedArtistArtwork` off, and the marketing stages turn them off too,
+because a moving cover crops the artwork.
+
+Marketing images (redone 2026-12-16): `docs/marketing/build.py` writes HTML pages to
+`docs/marketing/html/` and renders them with `render.swift` (a WebKit snapshot tool; compile it with
+`swiftc docs/marketing/render.swift -o /tmp/claude/mk-render`) into `docs/images/banner.jpg`,
+`social-preview-3.0.jpg` and the `card-*.jpg` files. Run it with the sandbox off:
+`MK_RENDER=/tmp/claude/mk-render python3 docs/marketing/build.py [names]`. Screenshots it uses are in
+`docs/marketing/shots/` and came from window tests in throwaway homes. The phone shot is the real
+Metrolist for Android 14.1.0 in an emulator, playing the same song by hand (not paired). The MacBook
+is Apple's MacBook Air M5 15-inch Silver bezel from Apple Design Resources, licensed for mock-ups
+only and not redistributable, so `docs/marketing/bezel/` is git-ignored. On a new machine, download
+the bezel again from developer.apple.com/design/resources and save
+`MacBook Air M5 15-inch Silver.png` there as `mba15-silver.png`. Figma was not used, so the pages
+stay reproducible from the repo. `docs/marketing/html/` is generated and git-ignored. A render sometimes snapshots before images load and comes out
+blank; render that name again.
+
 ## Status (2026-11-22, v2.0 released)
 
 The owner pushed `dev`, merged it into `main` and published v2.0 on GitHub with `Metrolist+.zip`.
 The repository's current address is `github.com/James-H42/YouTube-Music-with-AutoMixing`. The
 local `origin` still uses the old name, which GitHub redirects. Afternoon session, for v2.0.1:
 `README.md` has a download badge, a Download section and a working clone command, and
-`docs/images/social-preview.jpg` (1280 x 640) is for the repository settings.
-`docs/RELEASE_NOTES_v2.0.md` (git-ignored) is a draft for the release page. The notes below are
-from before the release.
+`docs/images/social-preview-3.0.jpg` (1280 x 640) is for the repository settings.
+The v2.0 release notes are on the GitHub release page. The notes below are from before the
+release.
 
 Second part of that session, also for v2.0.1:
 - Names. The project is YouTube Music with AutoMix, the repository YouTube-Music-with-AutoMixing,
@@ -412,7 +494,7 @@ Nothing is pushed, and `dev` and `main` are unchanged.
 
 | Branch | Commit | Its notes |
 |---|---|---|
-| `claude/session-2026-11-21` | `b46475e` | `docs/OVERNIGHT_PROGRESS.md`, `docs/MERGE_GUIDE_session-2026-11-21.md` |
+| `claude/session-2026-11-21` | `b46475e` | its notes were deleted on 2026-12-16 (merged and released) |
 | `claude/automix-all-styles` | `fbe479e` | `docs/automix-progress.md`, `docs/AUTOMIX_REFERENCE_MIXES.md`, `docs/AUTOMIX_BRANCH_MERGE_GUIDE.md`, `Tools/ml/README.md` |
 | `claude/merge-2026-11-21` | the merge of the two | this guide |
 
@@ -462,10 +544,7 @@ were checked by reading against both merge guides: every change from both sides 
 command-line flag is defined twice, and every README line both branches added is kept. One
 change beyond the textual merge, as the AutoMix guide asked: the stem model's warm-up at launch
 checks `settings.mixes`, so it isn't loaded while bit-perfect output pauses AutoMix. The
-git-ignored stem model, `Tools/ml/data/` (APFS clone) and the ignored notes
-(`docs/automix-progress.md`, `docs/OVERNIGHT_PROGRESS.md`,
-`docs/MERGE_GUIDE_session-2026-11-21.md`) were copied in by hand; they are byte-identical to
-their sources.
+git-ignored stem model, `Tools/ml/data/` (APFS clone) and the ignored notes were copied in by hand.
 
 **Checks on the merged build (2026-11-21, 22:10–22:25).** Every run had `METROLIST_HOME` in
 `/tmp/claude/mg-*`, `METROLIST_TEST_KEYCHAIN=1`, and a renamed copy of the binary
@@ -504,7 +583,7 @@ Not run:
   not launched: as a bundle it uses the owner's real preference domain.
 
 **After the merge (2026-11-21 night, uncommitted on this branch; owner's list from their test of
-the merged app).** Working note: `docs/OVERNIGHT_2026-11-21_PROGRESS.md` (git-ignored).
+the merged app).** (Its working note was deleted on 2026-12-16.)
 - **Tempo match limited.** MONTERO → Body was planned as a "Tempo match" at 163 % speed and +7
   semitones (Body counted at double time, a ratio just inside the old 0.62–1.6 range). Tempo
   matches (gate closed, no shared material) now keep within 20 % and 2 semitones
@@ -624,22 +703,63 @@ are in `docs/AUTOMIX_REFERENCE_MIXES.md` and `docs/automix-progress.md`.
   4 known label failures (the same as the build before), stems in time and late through a real
   muted transition, `--stemtest` PASS.
 
-Design notes for earlier work are in the main checkout's `docs/` (git-ignored, not copied):
-- Metrolist v14 integration plan
-- Phase 8 build status
-- Device Connect protocol review
-- Shared queue design
-- Casting threat model (casting was left out on purpose)
-- AutoMix and queueing technical paper (PDF, also in git)
+Design notes for earlier work, in `docs/` (in git since 3.0):
+- `Metrolist v14 integration plan.md`
+- `Device Connect protocol review.md`
+- `Shared queue design.md`
+- `Casting threat model.md` (casting was left out on purpose)
+- `UPSTREAM_REVIEW_v3.md` (upstream Metrolist fixes considered for 3.0)
+- `Metrolist AutoMix and Queueing - Technical Paper.pdf`
 
 ## Open items
 
-Waiting on the owner:
-- On GitHub: upload `docs/images/social-preview.jpg`, set the Website field, pin the repository and
+Version 3.0, waiting on the owner:
+- Commit the changes made after `69379f8` on `dev` (card text, karaoke popover, larger equalizer
+  card, icons, welcome guide text and Sign In… button, clean-up, `.gitignore`, newly tracked docs,
+  `CLAUDE.md`, `skills/`), merge `dev` into `main`, tag `v3.0` and publish the release with
+  `docs/RELEASE_NOTES_v3.0.md` and `dist/Metrolist+.zip`. Rebuild `dist/` with
+  `Scripts/make-dist.sh` first if anything changes after 2026-12-16. The private drafts
+  (`docs/REDDIT_POST_DRAFT.md`, `SEO_NOTES.md`, `SOCIAL_POSTS.md`, `SUBREDDITS.md`) and
+  `docs/marketing/bezel/` are git-ignored and must stay out of the repository.
+- Listen to karaoke and to AutoMix with the power change; try real local files (Atmos, RADWIMPS
+  Hi-Res and Atmos copies).
+- The icon is design B (`Resources/AppIcon.icon`, compiled into the checked-in `Resources/Assets.car`
+  and `AppIcon.icns`; recompile with `actool` after changing it, then add the 512 and 1024 px sizes
+  from a 1024 px render, as `Scripts/make-dist.sh` explains). `Resources/AppIcon-source.png` is that
+  render (the fallback when the compiled files are missing); `Scripts/make-icon.swift`, which drew the
+  old icon, was deleted on 2026-12-16.
+- Local album merge (`LocalAlbumMerge`): a local track that isn't on the streamed album (a
+  Japanese bonus track, say) is not added to the album page. Decide whether it should be.
+- New window-test hooks for marketing: `METROLIST_WINDOWTEST_STAGE` modes `cover` and `video` (no
+  lyrics panel, no captions), `_EQ="<AutoEq model>"` (equalizer window capture), `_LOCALFOLDER=path`,
+  and `_VERSIONMENU=1` (unused: the SwiftUI version picker isn't an `NSPopUpButton`). The `localtitle`
+  route prints the album's version labels.
+- Check on 1 December 2027: Wrapped turns on by itself and then every 1 December (window test
+  with `METROLIST_WRAPPED_DATE=2027-12-01` showed the page and the Home banner on 2026-12-16);
+  look at the "From YouTube Music" part with a signed-in account then.
+- Watch for: an intermittent HTTP 403 on video downloads (seen 3 times on 2026-12-16, then 3
+  passes in a row with unchanged code); karaoke readiness after a seek (about 4 s in the release
+  build; the debug build is far slower because the stem model's float conversion isn't
+  optimised); the window now widens to 920 pt when the lyrics panel opens in a small window.
+- Known small bug, not fixed: ⇧⌘M is bound to both Mute and Switch to Mini Player
+  (`App/MetrolistApp.swift`).
+- Window-test hooks added in 3.0: `METROLIST_WINDOWTEST_SETTINGS=1`, `_INSPECTOR=lyrics|queue`,
+  `_SIZE=WxH`, `_STAGE="videoId seconds lyrics|karaoke"`, `_REMOTE="id id"` (a simulated phone's
+  Device Connect commands into the player, captures `screen-remote-1…3.png`).
+- YOASOBI's アイドル single isn't linked to YouTube Music (its tags read "Yoasobi"; lyrics are found).
+- Not built in 3.0: AcoustID fingerprints (no `fpcalc` here to check a Chromaprint port against),
+  Apple Music linking of local albums by UPC/ISRC, spatial Dolby Atmos through AVPlayer (E-AC-3
+  plays through the deck, its bed folded to stereo), YouTube Music's own Recap in Wrapped (needs
+  a signed-in account to check), the lyrics artwork bleed and the larger sing-along lyrics layout
+  for karaoke, AutoMix loop/reverb/delay effects (proposal only).
+- Power: the full-screen player with lyrics still costs about 32 % CPU, almost all outside the
+  app's code (compositing).
+
+Waiting on the owner (from 2.0):
+- On GitHub: upload `docs/images/social-preview-3.0.jpg`, set the Website field, pin the repository and
   paste the v2.0 release notes.
 - Publishing v2.0.1: the v2.0 zip predates the names, affiliation text and request identifier above.
   `Scripts/make-dist.sh 2.0.1` was tested in a copy on 2026-11-22.
-- `Scripts/make-app.sh` still writes version 1.0.
 - A look at Settings › Playback with bit-perfect output and AutoMix both on: it should show
   AutoMix paused (the playback side was checked live on 2026-11-21).
 - In the real app: a music video in macOS full screen (no band at the top while the controls

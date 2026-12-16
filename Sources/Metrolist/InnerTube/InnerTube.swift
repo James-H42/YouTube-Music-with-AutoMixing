@@ -201,7 +201,7 @@ final class InnerTube: @unchecked Sendable {
         // Anonymous playback requests carry their own identity and never the account's cookies.
         let signedIn = client.loginSupported && !anonymous
         let visitor = signedIn ? await visitorData() : await streamVisitorData()
-        let useMusicHost = client.clientName == "WEB_REMIX" || (endpoint == "player" && client.useMusicPlayerEndpoint)
+        let useMusicHost = client.clientName == "WEB_REMIX" || client.clientName == "ANDROID_MUSIC" || (endpoint == "player" && client.useMusicPlayerEndpoint)
         let origin = useMusicHost ? Self.musicOrigin : Self.wwwOrigin
 
         var components = URLComponents(string: "\(origin)/youtubei/v1/\(endpoint)")!

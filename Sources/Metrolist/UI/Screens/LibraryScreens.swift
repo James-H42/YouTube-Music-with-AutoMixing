@@ -11,15 +11,45 @@ struct LocalSongsScreen<Extra: View>: View {
     var emptyMessage = ""
     var localPlaylistId: String?
     var playsVideos = false
-    @ViewBuilder var extraActions: () -> Extra
+    var extraActions: () -> Extra
 
     @Environment(AppModel.self) private var model
     @ViewState private var filter = ""
+    @AppStorage private var sortRaw: String
+    @AppStorage private var onlyRaw: String
+
+    init(title: String, kind: String, symbol: String, tint: Color, songs: [Song], emptyTitle: String = "Nothing Here Yet", emptyMessage: String = "",
+         localPlaylistId: String? = nil, playsVideos: Bool = false, @ViewBuilder extraActions: @escaping () -> Extra) {
+        self.title = title
+        self.kind = kind
+        self.symbol = symbol
+        self.tint = tint
+        self.songs = songs
+        self.emptyTitle = emptyTitle
+        self.emptyMessage = emptyMessage
+        self.localPlaylistId = localPlaylistId
+        self.playsVideos = playsVideos
+        self.extraActions = extraActions
+        let key = localPlaylistId.map { "playlist" + $0 } ?? title
+        _sortRaw = AppStorage(wrappedValue: SongSort.default.rawValue, "songSort.\(key)")
+        _onlyRaw = AppStorage(wrappedValue: SongFilter.all.rawValue, "songFilter.\(key)")
+    }
+
+    private var sort: SongSort { SongSort(rawValue: sortRaw) ?? .default }
+    private var only: SongFilter { SongFilter(rawValue: onlyRaw) ?? .all }
+    /// The Liked filter isn't offered on Liked Songs, nor Downloaded on Downloads.
+    private var filters: [SongFilter] { SongFilter.allCases.filter { !(kind == "Library" && title == "Liked Songs" && $0 == .liked) && !(title == "Downloads" && $0 == .downloaded) } }
 
     private var visible: [Song] {
+        var result = songs
+        switch only {
+        case .all: break
+        case .liked: result = result.filter { model.library.isLiked($0.id) }
+        case .downloaded: result = result.filter { model.media.isDownloaded($0.id) }
+        }
         let text = filter.trimmingCharacters(in: .whitespaces)
-        guard !text.isEmpty else { return songs }
-        return songs.filter { $0.matchesFilter(text) }
+        if !text.isEmpty { result = result.filter { $0.matchesFilter(text) } }
+        return SongSort.apply(sort, to: result, playCounts: model.library.playCounts)
     }
 
     private var totalDuration: String {
@@ -67,8 +97,19 @@ struct LocalSongsScreen<Extra: View>: View {
                     ContentUnavailableView(emptyTitle, systemImage: symbol, description: Text(emptyMessage))
                         .padding(.top, 40)
                 } else {
-                    FilterField(text: $filter, shown: visible.count, total: songs.count)
-                        .padding(.horizontal, 24)
+                    HStack(spacing: 12) {
+                        FilterField(text: $filter, shown: visible.count, total: songs.count)
+                        Spacer(minLength: 0)
+                        Picker("Show", selection: $onlyRaw) {
+                            ForEach(filters) { Text($0.label).tag($0.rawValue) }
+                        }
+                        .fixedSize()
+                        Picker("Sort", selection: $sortRaw) {
+                            ForEach(SongSort.allCases) { Text($0.label).tag($0.rawValue) }
+                        }
+                        .fixedSize()
+                    }
+                    .padding(.horizontal, 24)
                     SongList(songs: visible, localPlaylistId: localPlaylistId, playsVideos: playsVideos)
                         .padding(.horizontal, 14)
                 }
@@ -76,6 +117,59 @@ struct LocalSongsScreen<Extra: View>: View {
             .padding(.bottom, 16)
         }
         .navigationTitle(title)
+    }
+}
+
+/// Song lists' sort orders, remembered per screen.
+enum SongSort: String, CaseIterable, Identifiable {
+    case `default`, mostPlayed, title, artist
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .default: "Default Order"
+        case .mostPlayed: "Most Played"
+        case .title: "Title"
+        case .artist: "Artist"
+        }
+    }
+
+    /// Sorting keeps each song's place among equals, so the default order breaks ties.
+    static func apply(_ sort: SongSort, to songs: [Song], playCounts: [String: Int]) -> [Song] {
+        let indexed = Array(songs.enumerated())
+        func ordered(_ less: (Song, Song) -> Bool?) -> [Song] {
+            indexed.sorted { a, b in less(a.element, b.element) ?? (a.offset < b.offset) }.map(\.element)
+        }
+        switch sort {
+        case .default: return songs
+        case .mostPlayed:
+            return ordered { a, b in
+                let x = playCounts[a.id] ?? 0, y = playCounts[b.id] ?? 0
+                return x == y ? nil : x > y
+            }
+        case .title:
+            return ordered { a, b in
+                let order = a.title.localizedStandardCompare(b.title)
+                return order == .orderedSame ? nil : order == .orderedAscending
+            }
+        case .artist:
+            return ordered { a, b in
+                let order = a.artistText.localizedStandardCompare(b.artistText)
+                return order == .orderedSame ? nil : order == .orderedAscending
+            }
+        }
+    }
+}
+
+/// Which songs of a list are shown.
+enum SongFilter: String, CaseIterable, Identifiable {
+    case all, liked, downloaded
+    var id: String { rawValue }
+    var label: String {
+        switch self {
+        case .all: "All Songs"
+        case .liked: "Liked"
+        case .downloaded: "Downloaded"
+        }
     }
 }
 
@@ -177,6 +271,11 @@ struct HistoryView: View {
             emptyMessage: "Songs you play appear here.",
             localPlaylistId: nil
         ) {
+            if let year = WrappedSchedule.latestOpenYear() {
+                Button("Wrapped \(String(year))", systemImage: "sparkles") { model.push(.wrapped(year)) }
+                .buttonStyle(.glass)
+                .controlSize(.large)
+            }
             Button("Clear", systemImage: "trash") { model.library.clearHistory() }
                 .buttonStyle(.glass)
                 .controlSize(.large)
@@ -232,13 +331,14 @@ struct LocalPlaylistView: View {
 }
 
 enum LibrarySort: String, CaseIterable, Identifiable {
-    case recent, title, artist, year
+    case recent, played, title, artist, year
 
     var id: String { rawValue }
 
     var label: String {
         switch self {
         case .recent: "Recently Added"
+        case .played: "Recently Played"
         case .title: "Title"
         case .artist: "Artist"
         case .year: "Year"
@@ -255,6 +355,7 @@ struct LibraryGridView: View {
     @AppStorage private var sortRaw: String
     @AppStorage private var descending: Bool
     @ViewState private var filter = ""
+    @Environment(AppModel.self) private var model
 
     init(title: String, items: [YTItem], symbol: String) {
         self.title = title
@@ -272,8 +373,8 @@ struct LibraryGridView: View {
     /// Sort keys that make sense for what this grid shows.
     private var options: [LibrarySort] {
         switch items.first {
-        case .album: [.recent, .title, .artist, .year]
-        case .playlist: [.recent, .title, .artist]
+        case .album: [.recent, .played, .title, .artist, .year]
+        case .playlist: [.recent, .played, .title, .artist]
         default: [.recent, .title]
         }
     }
@@ -311,6 +412,17 @@ struct LibraryGridView: View {
         switch sort {
         case .recent:
             break
+        case .played:
+            // Most recently played first; never-played ones keep their order after them.
+            let played = model.library.lastPlayed
+            result = result.enumerated().sorted { a, b in
+                switch (played[a.element.id], played[b.element.id]) {
+                case let (x?, y?): x > y
+                case (_?, nil): true
+                case (nil, _?): false
+                default: a.offset < b.offset
+                }
+            }.map(\.element)
         case .title:
             result.sort(by: byTitle)
         case .artist:

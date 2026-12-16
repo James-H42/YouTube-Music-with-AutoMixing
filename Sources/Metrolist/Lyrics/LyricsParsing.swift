@@ -28,6 +28,119 @@ struct Lyrics: Codable {
     var offset: Double = 0
     /// True for lyrics the listener edited; they are kept when providers are searched again.
     var userEdited: Bool?
+    /// Who wrote the song, when the source credits them (shown after the last line).
+    var songwriters: [String]?
+}
+
+enum LyricsText {
+    /// The words of a line as one string, without trailing space.
+    static func join(_ words: [LyricWord]) -> String {
+        words.map(\.text).joined().trimmingCharacters(in: .whitespaces)
+    }
+}
+
+/// Parses LRCLIB's Lyricsfile (YAML, version 1.0): lines with `start_ms`/`end_ms` and optional
+/// words, a word's spacing kept in its text. Only the shape LRCLIB writes is read: block
+/// mappings and sequences, plain, 'single' and "double" quoted scalars.
+enum LyricsfileParser {
+    static func parse(_ yaml: String) -> [LyricLine]? {
+        var version: String?
+        var instrumental = false
+        var lines: [(text: String, start: Double?, end: Double?, words: [(text: String, start: Double?, end: Double?)])] = []
+        var inLines = false
+        var lineDash: Int?
+        var wordDash: Int?
+        var inWords = false
+        for raw in yaml.split(omittingEmptySubsequences: true, whereSeparator: \.isNewline) {
+            let line = String(raw)
+            let indent = line.prefix { $0 == " " }.count
+            var body = line.dropFirst(indent)
+            if body.hasPrefix("#") { continue }
+            let item = body.hasPrefix("- ")
+            if item { body = body.dropFirst(2) }
+            // Top-level keys.
+            if indent == 0, !item {
+                inLines = body.hasPrefix("lines:")
+                if body.hasPrefix("version:") { version = scalar(body.dropFirst("version:".count)) }
+                continue
+            }
+            if !inLines {
+                if body.hasPrefix("instrumental:") { instrumental = scalar(body.dropFirst("instrumental:".count)) == "true" }
+                continue
+            }
+            guard let colon = keyEnd(body) else { continue }
+            let key = String(body[..<colon]).trimmingCharacters(in: .whitespaces)
+            let value = scalar(body[body.index(after: colon)...])
+            if item, lineDash == nil || indent == lineDash {
+                lineDash = indent
+                lines.append(("", nil, nil, []))
+                inWords = false
+            } else if item, inWords, !lines.isEmpty {
+                if wordDash == nil { wordDash = indent }
+                lines[lines.count - 1].words.append(("", nil, nil))
+            }
+            guard !lines.isEmpty, let lineDash else { continue }
+            let isWordKey = inWords && !lines[lines.count - 1].words.isEmpty && indent > lineDash && (item || indent > (wordDash ?? indent))
+            if !isWordKey, key == "words" { inWords = true; continue }
+            if !isWordKey, indent > lineDash + 2 { continue }
+            let number = value.flatMap(Double.init).map { $0 / 1000 }
+            let last = lines.count - 1
+            switch (key, isWordKey) {
+            case ("text", true): lines[last].words[lines[last].words.count - 1].text = value ?? ""
+            case ("start_ms", true): lines[last].words[lines[last].words.count - 1].start = number
+            case ("end_ms", true): lines[last].words[lines[last].words.count - 1].end = number
+            case ("text", false): lines[last].text = value ?? ""
+            case ("start_ms", false): lines[last].start = number
+            case ("end_ms", false): lines[last].end = number
+            default: break
+            }
+        }
+        guard version == "1.0", !instrumental else { return nil }
+        var result: [LyricLine] = []
+        for line in lines {
+            guard let start = line.start else { continue }
+            let timed = line.words.filter { !$0.text.isEmpty && $0.start != nil }
+            var words: [LyricWord] = []
+            for (index, word) in timed.enumerated() {
+                // Spacing on its own, or before a word, belongs to the word before.
+                if word.text.first?.isWhitespace == true, !words.isEmpty, !words[words.count - 1].text.hasSuffix(" ") { words[words.count - 1].text += " " }
+                let trimmedLeading = String(word.text.drop { $0.isWhitespace })
+                guard !trimmedLeading.isEmpty else { continue }
+                let wordStart = word.start!
+                let end = word.end.flatMap { $0 >= wordStart ? $0 : nil }
+                    ?? timed.dropFirst(index + 1).first?.start.flatMap { $0 > wordStart ? $0 : nil }
+                    ?? line.end.flatMap { $0 > wordStart ? $0 : nil }
+                    ?? wordStart + 0.5
+                words.append(LyricWord(text: trimmedLeading, start: wordStart, end: end))
+            }
+            if let last = words.indices.last { words[last].text = words[last].text.trimmingCharacters(in: .whitespaces) }
+            let text = words.isEmpty ? line.text.trimmingCharacters(in: .whitespaces) : LyricsText.join(words)
+            guard !text.isEmpty else { continue }
+            result.append(LyricLine(id: 0, start: min(start, words.first?.start ?? start), end: max(line.end ?? 0, words.last?.end ?? 0) > 0 ? max(line.end ?? 0, words.last?.end ?? 0) : nil, text: text, words: words))
+        }
+        guard !result.isEmpty else { return nil }
+        return result.sorted { $0.start < $1.start }.enumerated().map { index, line in var line = line; line.id = index; return line }
+    }
+
+    /// Where a key's colon is (outside quotes).
+    private static func keyEnd(_ body: Substring) -> Substring.Index? {
+        guard let first = body.first, first != "'" && first != "\"" else { return nil }
+        return body.firstIndex(of: ":")
+    }
+
+    /// A YAML scalar: plain (trimmed), 'single' ('' is a quote) or "double" (backslash escapes).
+    static func scalar(_ raw: Substring) -> String? {
+        let text = raw.trimmingCharacters(in: .whitespaces)
+        if text.isEmpty { return nil }
+        if text.hasPrefix("'"), text.hasSuffix("'"), text.count >= 2 {
+            return String(text.dropFirst().dropLast()).replacingOccurrences(of: "''", with: "'")
+        }
+        if text.hasPrefix("\""), text.hasSuffix("\""), text.count >= 2,
+           let decoded = try? JSONSerialization.jsonObject(with: Data("[\(text)]".utf8)) as? [String] {
+            return decoded.first
+        }
+        return text
+    }
 }
 
 enum LyricsTime {
@@ -75,6 +188,19 @@ final class TTMLParser: NSObject, XMLParserDelegate {
             line.id = index
             return line
         }
+    }
+
+    /// The songwriters Apple-style TTML credits in its head (`<songwriter>` elements).
+    static func songwriters(_ ttml: String) -> [String]? {
+        guard let regex = try? NSRegularExpression(pattern: "<(?:[a-z]+:)?songwriter>([^<]+)</(?:[a-z]+:)?songwriter>") else { return nil }
+        let range = NSRange(ttml.startIndex..., in: ttml)
+        var names: [String] = []
+        for match in regex.matches(in: ttml, range: range) {
+            guard let found = Range(match.range(at: 1), in: ttml) else { continue }
+            let name = ttml[found].trimmingCharacters(in: .whitespacesAndNewlines)
+            if !name.isEmpty, !names.contains(name) { names.append(name) }
+        }
+        return names.isEmpty ? nil : names
     }
 
     private var isIgnoring: Bool { spanStack.contains(.ignored) }
@@ -207,7 +333,7 @@ enum LRCParser {
                 rest = rest[match.range.upperBound...]
             }
             guard !stamps.isEmpty else { continue }
-            let (text, words) = parseWords(String(rest))
+            let (text, words) = parseWords(String(rest), lineStart: stamps[0])
             for stamp in stamps { entries.append((stamp, text, words)) }
         }
         entries.sort { $0.start < $1.start }
@@ -221,11 +347,17 @@ enum LRCParser {
         }
     }
 
-    private static func parseWords(_ body: String) -> (String, [LyricWord]) {
+    static func parseWords(_ body: String, lineStart: Double) -> (String, [LyricWord]) {
         let pattern = #/<(\d+):(\d+(?:\.\d+)?)>/#
         let matches = body.matches(of: pattern)
         guard !matches.isEmpty else { return (body.trimmingCharacters(in: .whitespaces), []) }
         var words: [LyricWord] = []
+        // Text before the first word stamp ("[00:12.00]Oh <00:12.40>yeah") is sung from the
+        // line's start; it used to be dropped (Metrolist 14.1 fixed the same in its parser).
+        let lead = String(body[body.startIndex ..< matches[0].range.lowerBound])
+        if !lead.trimmingCharacters(in: .whitespaces).isEmpty {
+            words.append(LyricWord(text: lead.drop(while: \.isWhitespace).description, start: lineStart, end: lineStart))
+        }
         for (index, match) in matches.enumerated() {
             let start = (Double(match.1) ?? 0) * 60 + (Double(match.2) ?? 0)
             let textEnd = index + 1 < matches.count ? matches[index + 1].range.lowerBound : body.endIndex

@@ -1,40 +1,57 @@
+# Metrolist+ 3.x
+
+# Build output: `swift build`, Scripts/make-app.sh (build/) and Scripts/make-dist.sh (dist/)
 .build/
 build/
-.DS_Store
 dist/
-
-.claude/
 .swiftpm/
-*.xcodeproj/xcuserdata/
 xcuserdata/
-skills/
+.DS_Store
 *.log
-# Local data and credentials must never be committed
+
+# Agent and editor state on this Mac (CLAUDE.md and skills/ are tracked: other agents read them)
+.claude/
+
+# App data and credentials must never be committed. These are written to the app's data folder;
+# the rules catch a test home (METROLIST_HOME) made inside the repository by mistake.
 genius-token
+cookies*
+library.json
 mixes.json
 samples.json
 *.webm
+
+# Notes: Markdown is private by default. Tracked documents are listed below; drafts for posts and
+# the release page (REDDIT_POST_DRAFT, SOCIAL_POSTS, SUBREDDITS, SEO_NOTES) stay on this Mac.
 *.md
-
-# Local working files
-.source-backup-*
-COMMIT_MESSAGE.txt
-CLAUDE.md
-docs/PROJECT_GUIDE.md
-docs/test.csv
-
-# Must Include
 !README.md
+!CLAUDE.md
+!skills/**/*.md
+!Tools/ml/README.md
+!docs/README.md
 !docs/PROJECT_GUIDE.md
 !docs/AUTOMIX_REFERENCE_MIXES.md
 !docs/AUTOMIX_BRANCH_MERGE_GUIDE.md
+!docs/RELEASE_NOTES_v3.0.md
+!docs/UPSTREAM_REVIEW_v3.md
+!docs/automix-progress.md
+!docs/Metrolist v14 integration plan.md
+!docs/Device Connect protocol review.md
+!docs/Shared queue design.md
+!docs/Casting threat model.md
 !docs/paper/FACTS.md
+!.github/**/*.md
 
 # The stem model is too large for git (over 100 MB a file): make it with
 # Tools/ml/convert_demucs.py Models. The app works without it; stems are then off.
 Models/HTDemucs*.mlpackage/
 
-# Python tooling for the AutoMix beat model (environment, data and checkpoints stay local)
+# Python tooling for the AutoMix models (environments, audio, test libraries and checkpoints
+# stay local; see Tools/ml/README.md)
 Tools/ml/.venv*/
 Tools/ml/data/
-Tools/ml/__pycache__/
+__pycache__/
+
+# Marketing: Apple's MacBook bezel may not be redistributed; the HTML pages are generated
+docs/marketing/bezel/
+docs/marketing/html/

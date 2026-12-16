@@ -34,7 +34,8 @@ struct SidebarView: View {
     /// A sidebar entry. Selecting it switches section; clicking it again while it is already
     /// selected pops back to that section's first page.
     private func row(_ title: String, _ symbol: String, _ item: SidebarItem, badge: Int = 0) -> some View {
-        Label(title, systemImage: symbol)
+        // macOS 27 brings back coloured sidebar icons: here in the accent colour.
+        Label { Text(title) } icon: { Image(systemName: symbol).foregroundStyle(.tint) }
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(.rect)
             .simultaneousGesture(TapGesture().onEnded {
@@ -66,6 +67,9 @@ struct SidebarView: View {
                 row("Downloads", "arrow.down.circle", SidebarItem.downloads, badge: model.media.activeDownloadCount)
                 row("Music Videos", "film.stack", SidebarItem.musicVideos, badge: VideoDownloads.shared.activeCount)
                 row("History", "clock", SidebarItem.history)
+                if !LocalLibrary.shared.folders.isEmpty || model.sidebar == .localMusic {
+                    row("Local Music", "internaldrive", SidebarItem.localMusic)
+                }
             }
 
             Section("Playlists") {
@@ -162,6 +166,10 @@ struct RootView: View {
                             .navigationBarBackButtonHidden(model.showExpandedPlayer)
                     }
             }
+            // The page keeps room for a few cards and the player bar's compact layout: opening
+            // the lyrics or Up Next panel in a narrow window widens the window (or hides the
+            // sidebar) rather than crushing the page between the two.
+            .frame(minWidth: 420)
         }
         .searchable(text: $model.searchText, placement: .toolbar, prompt: "Songs, albums, artists")
         .searchSuggestions {
@@ -219,6 +227,21 @@ struct RootView: View {
         .sheet(isPresented: Bindable(model).showPlaylistImport) {
             PlaylistImportSheet().environment(model)
         }
+        .sheet(isPresented: Binding(get: { model.addingToPlaylist != nil }, set: { if !$0 { model.addingToPlaylist = nil } })) {
+            PlaylistPickerSheet(songs: model.addingToPlaylist ?? []).environment(model)
+        }
+        .sheet(item: Bindable(model).onboardingSheet) { sheet in
+            switch sheet {
+            case .welcome: WelcomeSheet().environment(model)
+            case .whatsNew: WhatsNewSheet().environment(model)
+            }
+        }
+        .task {
+            guard !model.onboardingChecked else { return }
+            model.onboardingChecked = true
+            try? await Task.sleep(for: .milliseconds(600))
+            model.onboardingSheet = Onboarding.atLaunch()
+        }
         .sheet(isPresented: Bindable(model).showLyricsSearch) {
             LyricsSearchSheet().environment(model)
         }
@@ -230,11 +253,19 @@ struct RootView: View {
     @ViewBuilder
     private func destination(for route: Route) -> some View {
         switch route {
-        case .album(let id): AlbumView(browseId: id)
+        case .album(let id):
+            if id.hasPrefix("LOCAL:") { LocalAlbumView(releaseId: id) } else { AlbumView(browseId: id) }
         case .artist(let id): ArtistView(browseId: id)
         case .playlist(let id): PlaylistView(playlistId: id)
         case .browse(let endpoint, let title): BrowseView(endpoint: endpoint, title: title)
         case .search(let query): SearchView(query: query)
+        case .wrapped(let year):
+            if WrappedSchedule.isOpen(year) {
+                WrappedView(year: year)
+            } else {
+                ContentUnavailableView("Wrapped Isn't Ready", systemImage: "sparkles",
+                                       description: Text("Your \(String(max(year, WrappedSchedule.firstYear))) Wrapped opens on \(WrappedSchedule.opening(of: max(year, WrappedSchedule.firstYear)).formatted(date: .long, time: .omitted))."))
+            }
         case .concert(let id): ConcertDetailView(id: id)
         }
     }
@@ -259,6 +290,8 @@ struct RootView: View {
             MusicVideoDownloadsView()
         case .history:
             HistoryView()
+        case .localMusic:
+            LocalMusicView()
         case .albums:
             LibraryGridView(title: "Albums", items: model.library.albums.map(YTItem.album), symbol: "square.stack")
         case .artists:

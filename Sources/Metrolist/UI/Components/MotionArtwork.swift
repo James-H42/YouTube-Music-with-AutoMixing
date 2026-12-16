@@ -79,9 +79,37 @@ struct LoopingVideoView: NSViewRepresentable {
             player.replaceCurrentItem(with: item)
             looper = NotificationCenter.default.addObserver(forName: AVPlayerItem.didPlayToEndTimeNotification, object: item, queue: .main) { [weak self] _ in
                 self?.player.seek(to: .zero)
-                self?.player.play()
+                MainActor.assumeIsolated { self?.updatePlaying() }
             }
-            player.play()
+            if window == nil || shouldPlay { player.play() }
+        }
+
+        /// Decorative video plays only while someone can see it: not while the window is
+        /// covered, minimised or on another Space, and not in Low Power Mode.
+        private var watchers: [NSObjectProtocol] = []
+
+        override func viewDidMoveToWindow() {
+            super.viewDidMoveToWindow()
+            watchers.forEach(NotificationCenter.default.removeObserver)
+            watchers = []
+            guard let window else { return }
+            let center = NotificationCenter.default
+            watchers.append(center.addObserver(forName: NSWindow.didChangeOcclusionStateNotification, object: window, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updatePlaying() }
+            })
+            watchers.append(center.addObserver(forName: .NSProcessInfoPowerStateDidChange, object: nil, queue: .main) { [weak self] _ in
+                MainActor.assumeIsolated { self?.updatePlaying() }
+            })
+            updatePlaying()
+        }
+
+        private var shouldPlay: Bool {
+            guard player.currentItem != nil, let window else { return false }
+            return window.occlusionState.contains(.visible) && !ProcessInfo.processInfo.isLowPowerModeEnabled
+        }
+
+        private func updatePlaying() {
+            if shouldPlay { if player.rate == 0 { player.play() } } else if player.rate != 0 { player.pause() }
         }
 
         func stop() {
@@ -93,6 +121,7 @@ struct LoopingVideoView: NSViewRepresentable {
 
         deinit {
             if let looper { NotificationCenter.default.removeObserver(looper) }
+            watchers.forEach(NotificationCenter.default.removeObserver)
         }
     }
 }

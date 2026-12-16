@@ -40,6 +40,9 @@ struct Song: Codable, Hashable, Identifiable {
     /// (album track vs. single, or the copy saved in Liked Music).
     func isSameTrack(as other: Song) -> Bool {
         if id == other.id { return true }
+        // A local file is that file: another copy of the song (another version of the album,
+        // or the streamed one) isn't the one playing.
+        if id.hasPrefix("local:") || other.id.hasPrefix("local:") { return false }
         guard !title.isEmpty, title.caseInsensitiveCompare(other.title) == .orderedSame,
               let artist = artists.first?.name, let otherArtist = other.artists.first?.name
         else { return false }
@@ -127,6 +130,9 @@ enum YTItem: Codable, Hashable, Identifiable {
 struct BrowseEndpoint: Hashable {
     var browseId: String
     var params: String?
+    /// The artist whose page this list was opened from: video lists then leave out fan
+    /// uploads that don't credit them (`YTMusic.withoutUncreditedVideos`).
+    var artistId: String?
 }
 
 struct ItemSection: Identifiable {

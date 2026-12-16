@@ -31,6 +31,8 @@ actor ImageLoader {
         if let cached = memory.object(forKey: url as NSString) { return cached }
         if let task = inFlight[url] { return await task.value }
         let task = Task<NSImage?, Never> { [session] in
+            // Local Music covers are files already on this Mac (never copied into the cache).
+            if url.hasPrefix("file://"), let local = URL(string: url) { return (try? Data(contentsOf: local)).flatMap(NSImage.init(data:)) }
             let file = diskURL(for: url)
             if let data = try? Data(contentsOf: file), let image = NSImage(data: data) { return image }
             guard let remote = URL(string: url),

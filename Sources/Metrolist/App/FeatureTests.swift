@@ -33,6 +33,7 @@ enum FeatureTests {
         stemTiming()
         lyricWrapping()
         fullScreenToolbar()
+        V3FeatureTests.run(check)
         print(failures == 0 ? "all feature checks passed" : "\(failures) feature check(s) failed")
         exit(failures == 0 ? 0 : 1)
     }

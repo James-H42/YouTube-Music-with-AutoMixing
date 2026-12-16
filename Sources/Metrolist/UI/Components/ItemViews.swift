@@ -424,6 +424,7 @@ struct CollectionActions: View {
 
     var body: some View {
         Button {
+            if let item { model.library.recordCollectionPlay(item.id) }
             model.player.play(songs)
         } label: {
             Label("Play", systemImage: "play.fill").frame(minWidth: 70)
@@ -433,6 +434,7 @@ struct CollectionActions: View {
         .disabled(songs.isEmpty)
 
         Button {
+            if let item { model.library.recordCollectionPlay(item.id) }
             model.player.play(songs, shuffled: true)
         } label: {
             Label("Shuffle", systemImage: "shuffle").frame(minWidth: 70)

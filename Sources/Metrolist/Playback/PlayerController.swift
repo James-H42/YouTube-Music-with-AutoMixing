@@ -1,3 +1,4 @@
+import AppKit
 import CoreAudio
 import Foundation
 import Observation
@@ -35,6 +36,8 @@ final class PlayerController {
     var repeatMode: RepeatMode = .off { didSet { persist() } }
     private(set) var lyrics: Lyrics?
     private(set) var lyricsLoading = false
+    /// The lyrics shown are an early answer; other sources are still being asked.
+    @ObservationIgnored private var lyricsProvisional = false
     /// The transition in progress, if AutoMix is blending two tracks right now.
     private(set) var mixActivity: MixEngine.Activity?
     /// The song a running transition is bringing in, from its start until it takes over half-way
@@ -240,10 +243,32 @@ final class PlayerController {
             customMixes = saved.filter { $0.value.preset != .auto }
         }
         restore()
+        Karaoke.shared.apply = { [engine] mix in engine.setKaraokeStemMix(mix) }
+        Karaoke.shared.lowLatency = { [engine] on in engine.setLowLatency(on) }
+        // "Resume playback on launch": carry on where the last session stopped, once the
+        // window is up. Never in a command-line check.
+        if settings.resumeOnLaunch, currentSong != nil, !CommandLine.arguments.dropFirst().contains(where: { $0.hasPrefix("--") }) {
+            Task { @MainActor [weak self] in
+                try? await Task.sleep(for: .seconds(1))
+                guard let self, !self.isPlaying else { return }
+                self.play()
+            }
+        }
 
         timer = Timer.scheduledTimer(withTimeInterval: 0.25, repeats: true) { [weak self] _ in
             MainActor.assumeIsolated { self?.tick() }
         }
+        // Lets macOS group this wake-up with others; the cadence itself is unchanged.
+        timer?.tolerance = 0.05
+    }
+
+    /// Whether any of the app's windows (main, Mini Player, menu bar player) is on screen.
+    /// While none is, the shown position is updated once a second rather than four times,
+    /// which is all SwiftUI redraws for; playback, mixing and scrobbling go by the same tick.
+    private var anyWindowOnScreen: Bool {
+        // No application in command-line checks: keep the full cadence there.
+        guard let app = NSApp as NSApplication? else { return true }
+        return app.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
     }
 
     // MARK: - Derived state
@@ -332,9 +357,19 @@ final class PlayerController {
         chosenVideos.formUnion(songs.filter(\.isMusicVideo).map(\.id))
     }
 
+    /// A Dolby Atmos or surround file from Local Music: never mixed (its channels would be
+    /// folded to stereo and the transition planned for stereo).
+    static func isSurroundLocal(_ song: Song) -> Bool {
+        guard song.isLocal, let track = LocalLibrary.shared.track(song.id) else { return false }
+        return track.atmos || track.channels > 2
+    }
+
     private func mixEligible(_ current: Song, _ next: Song) -> Bool {
         guard repeatMode != .one, !awaitingAudioVersion(next) else { return false }
         if playsAsVideo(current) || playsAsVideo(next) { return false }
+        if Self.isSurroundLocal(current) || Self.isSurroundLocal(next) { return false }
+        // Karaoke takes the vocals out with the same stems a transition uses: songs play through.
+        if Karaoke.shared.isOn { return false }
         if !settings.mixAlbums, let album = current.album?.id, album == next.album?.id { return false }
         return true
     }
@@ -345,6 +380,8 @@ final class PlayerController {
         if repeatMode == .one { return "Repeats this song" }
         if awaitingAudioVersion(next) { return "Looking for the audio version of the next track…" }
         if playsAsVideo(current) || playsAsVideo(next) { return "Plays straight through (music videos aren't mixed)" }
+        if Self.isSurroundLocal(current) || Self.isSurroundLocal(next) { return "Plays straight through (Dolby Atmos and surround files aren't mixed)" }
+        if Karaoke.shared.isOn { return "Plays straight through (karaoke is on)" }
         if !settings.mixAlbums, let album = current.album?.id, album == next.album?.id { return "Plays straight through (same album)" }
         return "Plays straight through"
     }
@@ -641,13 +678,12 @@ final class PlayerController {
         // they follow comes first when it isn't the playing one (a Play Next song).
         let wanted = (start > currentIndex + 1 ? [anchor] : []) + pool
         if position > 3, !wanted.contains(where: { media.isFetching($0.id) }),
-           let missing = wanted.first(where: { media.records[$0.id] == nil && !media.failed.contains($0.id) }) {
+           let missing = wanted.first(where: { media.file(for: $0.id) == nil && !media.failed.contains($0.id) }) {
             media.prefetch(videoId: missing.id)
         }
         for song in [anchor] + pool where analyses[song.id] == nil && !analysisRequested.contains(song.id) {
-            guard let record = media.records[song.id] else { continue }
+            guard let file = media.file(for: song.id) else { continue }
             analysisRequested.insert(song.id)
-            let file = AppPaths.media.appendingPathComponent(record.fileName)
             Task {
                 if let analysis = await TrackAnalyzer.shared.analysis(videoId: song.id, file: file) { analyses[song.id] = analysis }
             }
@@ -684,9 +720,8 @@ final class PlayerController {
         if let trial = mixAudition, trial.key != next.map({ pairKey(current, $0) }) { mixAudition = nil }
         if let next, position > 3 { media.prefetch(videoId: next.id) }
         for song in [current, next].compactMap({ $0 }) where analyses[song.id] == nil && !analysisRequested.contains(song.id) {
-            guard let record = media.records[song.id] else { continue }
+            guard let file = media.file(for: song.id) else { continue }
             analysisRequested.insert(song.id)
-            let file = AppPaths.media.appendingPathComponent(record.fileName)
             Task {
                 if let analysis = await TrackAnalyzer.shared.analysis(videoId: song.id, file: file) {
                     analyses[song.id] = analysis
@@ -695,7 +730,8 @@ final class PlayerController {
         }
         guard let next else { return }
         // Lyrics tell the planner where the singing is and which words the two songs share.
-        if let lyrics, lyricsRequestedFor == current.id, mixLyrics[current.id] == nil { mixLyrics[current.id] = .some(lyrics) }
+        // Only the final answer: an early one shown while other sources are asked may still change.
+        if let lyrics, lyricsRequestedFor == current.id, !lyricsProvisional, mixLyrics[current.id] == nil { mixLyrics[current.id] = .some(lyrics) }
         for song in [current, next] where mixLyrics[song.id] == nil && !mixLyricsRequested.contains(song.id) {
             mixLyricsRequested.insert(song.id)
             Task {
@@ -1048,6 +1084,7 @@ final class PlayerController {
     func seek(to seconds: Double) {
         let target = max(0, duration > 0 ? min(seconds, duration) : seconds)
         position = target
+        Karaoke.shared.seeked(to: target)
         if needsLoad {
             resumePosition = target
         } else {
@@ -1150,6 +1187,28 @@ final class PlayerController {
         }
     }
 
+    /// "Hide AI-labelled songs": the playing song is skipped, and the next one taken out of the
+    /// queue, when YouTube Music labels them as AI-generated. A song the listener chose
+    /// themselves (started on its own) is still played.
+    private func screenAILabels() {
+        guard let index = currentIndex else { return }
+        let current = queue[index]
+        let upcoming = queue.indices.contains(index + 1) ? queue[index + 1] : nil
+        let alone = queue.count == 1
+        Task {
+            if !alone, await AIMusicLabel.shared.isLabelled(current.id) == true, currentSong?.id == current.id {
+                MixLog.write("skipped \(current.id): labelled as AI-generated")
+                next()
+                return
+            }
+            if let upcoming, await AIMusicLabel.shared.isLabelled(upcoming.id) == true,
+               let at = currentIndex.map({ $0 + 1 }), queue.indices.contains(at), queue[at].id == upcoming.id {
+                MixLog.write("removed \(upcoming.id) from the queue: labelled as AI-generated")
+                removeFromQueue(at: at)
+            }
+        }
+    }
+
     /// New lyrics change where the singing is, so the transitions AutoMix planned for pairs with
     /// this song are planned again. Transitions the listener saved are never touched.
     private func lyricsDidChange(for videoId: String, to new: Lyrics?) {
@@ -1234,9 +1293,20 @@ final class PlayerController {
         lyricsLoading = true
         let length = duration
         Task {
-            let result = await LyricsService.shared.fetch(for: song, duration: length, forceRefresh: forceRefresh)
+            // The first answer shows at once; a better one replaces it in place.
+            let result = await LyricsService.shared.fetch(for: song, duration: length, forceRefresh: forceRefresh) { [weak self] early in
+                guard let self, self.currentSong?.id == song.id, self.lyricsRequestedFor == song.id else { return }
+                self.lyrics = early
+                self.lyricsLoading = false
+                self.lyricsProvisional = true
+            }
+            lyricsProvisional = false
             guard currentSong?.id == song.id else { return }
-            lyrics = result
+            if let result, let shown = lyrics, shown.provider == result.provider, shown.lines.count == result.lines.count {
+                // Already showing this answer; keep the view as it is.
+            } else {
+                lyrics = result
+            }
             lyricsLoading = false
         }
     }
@@ -1250,6 +1320,7 @@ final class PlayerController {
             consecutiveFailures = 0
             if engine.duration > 0 { duration = engine.duration }
             if let song = currentSong {
+                if settings.hideAIMusic { screenAILabels() }
                 if lyricsRequestedFor != song.id { fetchLyrics(for: song) }
                 if isPlaying, recordedPlayFor != song.id {
                     recordedPlayFor = song.id
@@ -1344,9 +1415,12 @@ final class PlayerController {
             reapplyOutputMode()
         }
         guard currentSong != nil else { return }
+        if Karaoke.shared.isOn, let song = currentSong {
+            Karaoke.shared.update(song: song, file: media.file(for: song.id), position: position, bitPerfect: settings.bitPerfect)
+        }
         if !needsLoad {
             let time = engine.currentTime
-            if abs(time - position) > 0.05 { position = time }
+            if abs(time - position) > (anyWindowOnScreen ? 0.05 : 0.95) { position = time }
             let length = engine.duration
             if length > 0, abs(length - duration) > 0.05 { duration = length }
         }
@@ -1402,10 +1476,10 @@ final class PlayerController {
     /// Whether both stretches of the upcoming transition are already separated.
     private func stemsSeparated(for plan: MixPlan) -> Bool {
         guard let currentIndex, currentIndex + 1 < queue.count,
-              let first = media.records[queue[currentIndex].id], let second = media.records[queue[currentIndex + 1].id] else { return false }
+              let first = media.file(for: queue[currentIndex].id), let second = media.file(for: queue[currentIndex + 1].id) else { return false }
         let stretches = MixEngine.stemStretches(plan)
-        return StemSeparator.isCached(file: AppPaths.media.appendingPathComponent(first.fileName), from: stretches.outgoing.start, to: stretches.outgoing.end)
-            && StemSeparator.isCached(file: AppPaths.media.appendingPathComponent(second.fileName), from: stretches.incoming.start, to: stretches.incoming.end)
+        return StemSeparator.isCached(file: first, from: stretches.outgoing.start, to: stretches.outgoing.end)
+            && StemSeparator.isCached(file: second, from: stretches.incoming.start, to: stretches.incoming.end)
     }
 
     /// Has the stems of the coming transition separated as soon as it is decided and both songs
@@ -1413,12 +1487,12 @@ final class PlayerController {
     /// it, and separating takes 3 to 5 s; on 2026-11-21 stems arrived late and vocals bled).
     private func separateStemsAhead() {
         guard settings.mixStems, let mix = nextMixPlan, MixEngine.usesStems(mix), let currentIndex, currentIndex + 1 < queue.count,
-              let first = media.records[queue[currentIndex].id], let second = media.records[queue[currentIndex + 1].id]
+              let first = media.file(for: queue[currentIndex].id), let second = media.file(for: queue[currentIndex + 1].id)
         else { return }
         let key = String(format: "%@|%@|%.3f|%.3f|%d|%.5f|%.5f", queue[currentIndex].id, queue[currentIndex + 1].id, mix.outStart, mix.inPoint, mix.beats, mix.periodA, mix.periodB)
         guard key != stemsAheadFor else { return }
         stemsAheadFor = key
-        engine.separateStemsAhead(mix, current: AppPaths.media.appendingPathComponent(first.fileName), next: AppPaths.media.appendingPathComponent(second.fileName))
+        engine.separateStemsAhead(mix, current: first, next: second)
     }
 
     /// The album a list of songs makes up: started from an album page, or two or more songs

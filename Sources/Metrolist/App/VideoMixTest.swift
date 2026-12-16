@@ -30,7 +30,7 @@ enum VideoMixTest {
         for _ in 0 ..< 300 where player.nextMixPlan == nil { await wait(0.1) }
         check("the video next in the queue is replaced by its audio release ahead of time", player.nextSong?.id == goodLife.id, player.nextSong?.id ?? "none")
         let plan = player.nextMixPlan
-        check("and the pair is planned against that release (the approved sample match)", plan?.summary.hasPrefix("Sample match") == true && abs((plan?.outStart ?? 0) - 204.1) < 0.2,
+        check("and the pair is planned against that release (the approved sample match)", plan?.summary.isSampleMix == true && abs((plan?.outStart ?? 0) - 204.1) < 0.2,
               plan.map { "\($0.summary), leaves at \(String(format: "%.1f", $0.outStart)) s" } ?? "no plan")
 
         let freestyle = model.library.song("wQjZrBDy5s8") ?? Song(id: "wQjZrBDy5s8", title: "video", isVideo: true)

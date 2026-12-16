@@ -125,6 +125,8 @@ enum RadioTest {
         // 7. Start Radio on the song that is playing (2026-11-21): it carries on where it is.
         settings.autoMix = false
         player.play([extra, seed])
+        // Until the new song's first frames play, `position` can still be the previous song's.
+        for _ in 0 ..< 200 where !(player.currentSong?.id == extra.id && player.isPlaying && player.position < 3) { await wait(0.1) }
         for _ in 0 ..< 400 where !(player.isPlaying && player.position > 6) { await wait(0.1) }
         let before = player.position
         player.playRadio(for: extra)

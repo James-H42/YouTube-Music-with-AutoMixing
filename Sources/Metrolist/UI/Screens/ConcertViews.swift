@@ -117,7 +117,7 @@ struct ConcertsView: View {
             Image(systemName: "ticket").font(.title2).foregroundStyle(.tint)
             VStack(alignment: .leading, spacing: 4) {
                 Text("Add official listings").font(.headline)
-                Text("Concerts here come from MusicBrainz, which misses many shows. A free Ticketmaster key adds official listings with tickets and line-ups for the UK, Ireland, Europe, North America, Australia and New Zealand.")
+                Text("Concerts here come from MusicBrainz and Songkick, which miss some shows. A free Ticketmaster key adds official listings with tickets and line-ups for the UK, Ireland, Europe, North America, Australia and New Zealand.")
                     .font(.callout).foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
@@ -318,6 +318,8 @@ struct ConcertDetailView: View {
                     lineUp(concert)
                     Text(concert.source == "ticketmaster"
                          ? "Listing from Ticketmaster. Tickets are sold by \(concert.ticketSeller ?? "Ticketmaster"), not by Metrolist+."
+                         : concert.source == "songkick"
+                         ? "Listing from Songkick's public calendar. Its page links to the ticket sellers. Check the date with the venue before you travel."
                          : "Listing from MusicBrainz, entered by its volunteers. Check the date with the venue before you travel.")
                         .font(.caption).foregroundStyle(.secondary)
                         .padding(.horizontal, 24)
@@ -371,7 +373,7 @@ struct ConcertDetailView: View {
                 Button {
                     openURL(tickets)
                 } label: {
-                    Label(concert.status == .onSaleSoon ? "Ticket Details" : "Get Tickets", systemImage: "ticket.fill")
+                    Label(concert.source == "songkick" ? "Tickets on Songkick" : concert.status == .onSaleSoon ? "Ticket Details" : "Get Tickets", systemImage: "ticket.fill")
                         .padding(.horizontal, 6)
                 }
                 .buttonStyle(.glassProminent)
@@ -729,5 +731,40 @@ enum ConcertCalendar {
         let file = FileManager.default.temporaryDirectory.appendingPathComponent("\(concert.title.replacingOccurrences(of: "/", with: "-")) \(concert.localDate).ics")
         guard (try? ics(concert).write(to: file, atomically: true, encoding: .utf8)) != nil else { return }
         NSWorkspace.shared.open(file)
+    }
+}
+
+/// Home's "Upcoming Concerts" shelf (Apple Music 27 shows tour dates on Home): the best
+/// listings for the chosen place, from what Concerts last found. Nothing is fetched here.
+struct HomeConcertsShelf: View {
+    @Environment(AppModel.self) private var model
+    @ViewState private var cached: [Concert] = []
+
+    var body: some View {
+        let store = ConcertStore.shared
+        let concerts = Array((store.concerts.isEmpty ? cached : store.concerts).prefix(12))
+        Group {
+            if store.location != nil, !concerts.isEmpty {
+                VStack(alignment: .leading, spacing: 10) {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("Upcoming Concerts").font(.title2.bold())
+                        Spacer()
+                        Button("See All") { model.sidebar = .concerts }.buttonStyle(.link)
+                    }
+                    .padding(.horizontal, 24)
+                    ScrollView(.horizontal) {
+                        LazyHStack(alignment: .top, spacing: 16) {
+                            ForEach(concerts) { ConcertCard(concert: $0).frame(width: 220) }
+                        }
+                        .padding(.horizontal, 24)
+                    }
+                    .scrollIndicators(.hidden)
+                }
+                .padding(.top, 16)
+            }
+        }
+        .task {
+            if store.concerts.isEmpty, let location = store.location { cached = ResultsCache.load(for: location) ?? [] }
+        }
     }
 }

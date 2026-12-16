@@ -12,10 +12,25 @@ rm -rf "$APP"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BINARY" "$APP/Contents/MacOS/Metrolist+"
 
-if [[ ! -f build/AppIcon.icns ]]; then
-  swift Scripts/make-icon.swift build/AppIcon.iconset Resources/AppIcon-source.png >/dev/null 2>&1 && iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns || echo "warning: icon generation failed"
+# The icon is Resources/AppIcon.icon (an Icon Composer document). Its compiled forms,
+# Resources/Assets.car (Liquid Glass: light, dark, clear and tinted) and Resources/AppIcon.icns
+# (older systems and Finder previews), are checked in, so building needs no full Xcode. After
+# changing the icon, recompile them with:
+#   xcrun actool Resources/AppIcon.icon --compile <out> --platform macosx \
+#     --minimum-deployment-target 26.0 --app-icon AppIcon --output-partial-info-plist <out>/info.plist
+if [[ -f Resources/AppIcon.icns && -f Resources/Assets.car ]]; then
+  cp Resources/AppIcon.icns Resources/Assets.car "$APP/Contents/Resources/"
+else
+  echo "warning: Resources/AppIcon.icns or Assets.car missing; using the plain icon"
+  # Resources/AppIcon-source.png is the finished icon at 1024 px (rendered from AppIcon.icon).
+  mkdir -p build/AppIcon.iconset
+  for size in 16 32 128 256 512; do
+    sips -z $size $size Resources/AppIcon-source.png --out "build/AppIcon.iconset/icon_${size}x${size}.png" >/dev/null
+    sips -z $((size * 2)) $((size * 2)) Resources/AppIcon-source.png --out "build/AppIcon.iconset/icon_${size}x${size}@2x.png" >/dev/null
+  done
+  iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns || echo "warning: icon generation failed"
+  [[ -f build/AppIcon.icns ]] && cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 fi
-[[ -f build/AppIcon.icns ]] && cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 # AutoMix's beat model (Beat This!, MIT licence), its front-end constants and its licence notice,
 # so the app keeps it when it is moved out of the repository.
 mkdir -p "$APP/Contents/Resources/Models"
@@ -31,8 +46,9 @@ cat > "$APP/Contents/Info.plist" <<'PLIST'
   <key>CFBundleIdentifier</key><string>app.metrolist.mac.automix</string>
   <key>CFBundleExecutable</key><string>Metrolist+</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
-  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>CFBundleShortVersionString</key><string>3.0</string>
   <key>CFBundleVersion</key><string>1</string>
   <key>LSMinimumSystemVersion</key><string>26.0</string>
   <key>LSApplicationCategoryType</key><string>public.app-category.music</string>

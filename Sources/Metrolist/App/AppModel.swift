@@ -5,7 +5,7 @@ import SwiftUI
 
 enum SidebarItem: Hashable {
     case home, explore, concerts, sharedQueue
-    case liked, downloads, musicVideos, albums, artists, savedPlaylists, history
+    case liked, downloads, musicVideos, albums, artists, savedPlaylists, history, localMusic
     case localPlaylist(String)
     case remotePlaylist(String)
 }
@@ -17,6 +17,7 @@ enum Route: Hashable {
     case browse(BrowseEndpoint, title: String)
     case search(String)
     case concert(String)
+    case wrapped(Int)
 }
 
 enum InspectorTab: String, CaseIterable, Identifiable {
@@ -155,6 +156,11 @@ final class AppModel {
     /// Sheets for choosing between lyric sources and for editing lyrics and their timing.
     var showPlaylistImport = false
     var showLyricsSearch = false
+    /// Songs waiting for the playlist picker (Add to Playlist › Choose Playlist…).
+    var addingToPlaylist: [Song]?
+    /// The Welcome or What's New sheet, at first launch or from the Help menu.
+    var onboardingSheet: Onboarding.Sheet?
+    @ObservationIgnored var onboardingChecked = false
     var showLyricsEditor = false
     var isBusy = false
 

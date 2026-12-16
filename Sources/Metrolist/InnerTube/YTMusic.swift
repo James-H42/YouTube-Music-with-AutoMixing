@@ -36,7 +36,26 @@ enum YTMusic {
         var body: [String: Any] = ["browseId": endpoint.browseId]
         body["params"] = endpoint.params
         let json = try await api.post("browse", body: body)
-        return Parser.sections(json["contents"])
+        var sections = Parser.sections(json["contents"])
+        // A list of one section (an artist's discography, videos or singles) continues past its
+        // first page: follow it, as Metrolist 14.1 does for discographies over 100 releases.
+        if sections.count == 1 {
+            var token = Parser.continuation(json["contents"])
+            var rounds = 0
+            var seen = Set(sections[0].items.map(\.id))
+            while let current = token, rounds < 20 {
+                guard let more = try? await api.post("browse", body: ["continuation": current], query: ["ctoken": current, "continuation": current, "type": "next"]) else { break }
+                let items: [YTItem] = more.collect(["musicTwoRowItemRenderer", "musicResponsiveListItemRenderer"]).compactMap {
+                    $0.key == "musicTwoRowItemRenderer" ? Parser.twoRowItem($0.value) : Parser.responsiveItem($0.value)
+                }.filter { seen.insert($0.id).inserted }
+                if items.isEmpty { break }
+                sections[0].items += items
+                token = Parser.continuation(more)
+                rounds += 1
+            }
+        }
+        if let artistId = endpoint.artistId { sections = sections.map { withoutUncreditedVideos($0, artistId: artistId) } }
+        return sections
     }
 
     // MARK: - Search
@@ -222,12 +241,28 @@ enum YTMusic {
                 subtitle: header["subscriptionButton"].first("subscriberCountText").text
             ),
             description: header["description"].text,
-            sections: Parser.sections(json["contents"]),
+            sections: Parser.sections(json["contents"]).map { withoutUncreditedVideos($0, artistId: browseId) },
             radioPlaylistId: header["startRadioButton"].first("watchPlaylistEndpoint")["playlistId"].string
                 ?? header["startRadioButton"].first("watchEndpoint")["playlistId"].string,
             shufflePlaylistId: header["playButton"].first("watchPlaylistEndpoint")["playlistId"].string
                 ?? header["playButton"].first("watchEndpoint")["playlistId"].string
         )
+    }
+
+    /// An artist page's video shelves list fan uploads (AMVs, slowed edits, lyric videos)
+    /// that credit only the uploader's channel. As in Metrolist 14.1, a video is dropped when it
+    /// credits artist channels and none of them is this artist; songs, and videos that credit
+    /// no channel at all, are kept.
+    static func withoutUncreditedVideos(_ section: ItemSection, artistId: String) -> ItemSection {
+        guard artistId.hasPrefix("UC") else { return section }
+        var section = section
+        section.items = section.items.filter { item in
+            guard case .song(let song) = item, song.isVideo else { return true }
+            let ids = song.artists.compactMap(\.id).filter { $0.hasPrefix("UC") }
+            return ids.isEmpty || ids.contains(artistId)
+        }
+        section.more?.artistId = artistId
+        return section
     }
 
     // MARK: - Queue / radio
@@ -438,10 +473,13 @@ enum YTMusic {
             !candidate.isVideo && sameTitle(candidate)
         }
 
-        /// The uploader of a video isn't always the artist, so an artist named in its title counts too.
+        /// The uploader of a video isn't always the artist, so an artist named in its title counts
+        /// too, and a channel name that contains the artist's ("KanyeWestVEVO"). A longer name
+        /// that merely starts with the video's artist is someone else ("Ludwig Bern" for a
+        /// video by "Ludwig").
         func sameArtist(_ names: [String]) -> Bool {
             names.map(YTMusic.normalized).contains { artist in
-                !artist.isEmpty && (artists.contains { $0.contains(artist) || artist.contains($0) } || titleBlob.contains(artist))
+                !artist.isEmpty && (artists.contains { $0 == artist || $0.contains(artist) } || titleBlob.contains(artist))
             }
         }
     }
@@ -619,7 +657,7 @@ enum YTMusic {
     }
 
     /// The bare song title: no "Artist - " prefix, bracketed decorations or featured-artist credits.
-    private static func baseTitle(_ title: String) -> String {
+    static func baseTitle(_ title: String) -> String {
         // Brackets go first: a dash inside "(Radio Edit - feat. X)" is not an "Artist - Title" split.
         var result = title.replacingOccurrences(of: #"\s*[\(\[][^\)\]]*[\)\]]"#, with: "", options: .regularExpression)
         if let dash = result.range(of: " - ") { result = String(result[dash.upperBound...]) }
@@ -657,7 +695,7 @@ enum YTMusic {
         return Set(keywords.filter { lowered.range(of: "\\b\($0)\\b", options: .regularExpression) != nil })
     }
 
-    private static func normalized(_ text: String) -> String {
+    static func normalized(_ text: String) -> String {
         text.lowercased().folding(options: .diacriticInsensitive, locale: nil)
             .replacingOccurrences(of: "&", with: "and")
             .filter { $0.isLetter || $0.isNumber }

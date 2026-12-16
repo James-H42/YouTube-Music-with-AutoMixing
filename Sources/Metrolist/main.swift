@@ -10,6 +10,10 @@ if Keychain.isTestRun {
     Keychain.service = "Metrolist.test.\(UUID().uuidString)"
 }
 
+// Version 3.0's command-line checks (`App/V3Probes.swift`). Only awaited when one is asked
+// for: suspending here before the app starts keeps its windows from ever opening.
+if V3Probes.isRequested { await V3Probes.runIfRequested() }
+
 if CommandLine.arguments.contains("--probe") {
     await Probe.run()
     exit(0)
@@ -108,6 +112,19 @@ if let flag = CommandLine.arguments.firstIndex(of: "--counterpart"), CommandLine
     exit(0)
 }
 
+// `--localtest`: Local Music with generated files (ffmpeg) in the test home: scanning, tags,
+// formats, versions, matching (live), the album merge, playback and that no file is changed.
+if CommandLine.arguments.contains("--localtest") {
+    await LocalTest.run()
+    exit(0)
+}
+
+// `--karaoketest [videoId]`: karaoke's segments, joins, vocal residue and gain law on a cached song.
+if CommandLine.arguments.contains("--karaoketest") {
+    await KaraokeTest.run()
+    exit(0)
+}
+
 if CommandLine.arguments.contains("--concerttest") {
     await ConcertTest.run()
     exit(0)
@@ -193,7 +210,10 @@ if CommandLine.arguments.contains("--potoken") {
 // `--lyricsprobe videoId`: what every lyrics source returns for a song of the library.
 if let flag = CommandLine.arguments.firstIndex(of: "--lyricsprobe"), CommandLine.arguments.count > flag + 1 {
     let id = CommandLine.arguments[flag + 1]
-    let song = await MainActor.run { LibraryStore().song(id) } ?? Song(id: id, title: CommandLine.arguments.count > flag + 2 ? CommandLine.arguments[flag + 2] : id)
+    var song = await MainActor.run { LibraryStore().song(id) } ?? Song(id: id, title: CommandLine.arguments.count > flag + 2 ? CommandLine.arguments[flag + 2] : id)
+    // `--lyricsprobe id "Title" "Artist" seconds` for a song not in the library.
+    if CommandLine.arguments.count > flag + 3, song.artists.isEmpty { song.artists = [ArtistRef(name: CommandLine.arguments[flag + 3], id: nil)] }
+    if CommandLine.arguments.count > flag + 4, let seconds = Int(CommandLine.arguments[flag + 4]) { song.duration = seconds }
     let found = await LyricsService.shared.search(for: song, duration: Double(song.duration ?? 0))
     print("\(song.title) — \(song.artistText): \(found.count) results")
     for candidate in found {
@@ -201,6 +221,12 @@ if let flag = CommandLine.arguments.firstIndex(of: "--lyricsprobe"), CommandLine
         print(String(format: "  %-14@ %@ %d lines, %d with word timing — %@", candidate.source.title as NSString, candidate.lyrics.isSynced ? "synced" : "plain ", candidate.lyrics.lines.count, words,
                      candidate.lyrics.lines.first(where: { !$0.text.isEmpty })?.text ?? ""))
     }
+    // How the player gets them: every source at once, the first answer shown, upgrades after.
+    let started = Date()
+    let final = await LyricsService.shared.fetch(for: song, duration: Double(song.duration ?? 0), forceRefresh: true) { early in
+        print(String(format: "  shown at %.2f s: %@ (%d lines, %@)", Date().timeIntervalSince(started), early.provider, early.lines.count, early.lines.contains { !$0.words.isEmpty } ? "word timing" : early.isSynced ? "line timing" : "plain"))
+    }
+    print(String(format: "  chosen at %.2f s: %@%@", Date().timeIntervalSince(started), final?.provider ?? "none", final?.songwriters.map { ", written by " + $0.joined(separator: ", ") } ?? ""))
     exit(0)
 }
 
@@ -442,6 +468,7 @@ if let flag = CommandLine.arguments.firstIndex(of: "--amtest"), CommandLine.argu
     print(String(format: "artist “%@” (%.1f s)", artist, Date().timeIntervalSince(started)))
     print("  picture:", art?.image?.absoluteString ?? "none")
     print("  video:  ", await playable(art?.video))
+    print("  logo:   ", art?.logo?.absoluteString ?? "none")
     for album in names.dropFirst() {
         let start = Date()
         let cover = await AppleMusicArtwork.shared.album(title: album, artist: artist)

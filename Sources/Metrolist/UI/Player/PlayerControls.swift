@@ -202,6 +202,21 @@ struct PlayerBar: View {
         .padding(.horizontal, 14)
         .padding(.bottom, 12)
         .padding(.top, 4)
+        // The bar never sets the window's minimum width itself: it is given the width the
+        // content has and picks a denser layout. Otherwise its widest layout held the content
+        // at about 720 pt and pushed the lyrics panel past the window's edge.
+        .frame(minWidth: 0, maxWidth: .infinity)
+    }
+
+    /// Width of the artwork, title and like button: about a third of the bar, never so little
+    /// that the title is cut to a letter (artwork 44 + spacing 10 leaves the rest for text).
+    private func infoWidth(_ density: Density) -> CGFloat {
+        switch density {
+        case .full: min(300, max(240, available * 0.26))
+        case .medium: min(260, max(200, available * 0.28))
+        case .compact: max(160, available * 0.3)
+        case .minimal: max(130, available * 0.36)
+        }
     }
 
     private func bar(_ density: Density) -> some View {
@@ -243,26 +258,29 @@ struct PlayerBar: View {
                     if let song = player.currentSong { SongMenu(song: song) }
                 }
 
-                if density != .minimal { LikeButton() }
+                if !tight { LikeButton() }
             }
-            .frame(
-                minWidth: tight ? 100 : 170,
-                idealWidth: density == .full ? 240 : (density == .medium ? 200 : (density == .compact ? 130 : 100)),
-                maxWidth: 280
-            )
+            // The song's column gets its width before the transport (which has the higher
+            // layout priority and would otherwise take everything up to its maximum), so the
+            // title always has room for a few words, at least 100 pt of text.
+            .frame(width: infoWidth(density))
 
             VStack(spacing: 2) {
                 TransportButtons(showModes: !tight)
                 Scrubber(showsTimes: !tight)
             }
             .frame(
-                minWidth: tight ? 110 : 240,
+                minWidth: tight ? 100 : 240,
                 idealWidth: density == .full ? 420 : (density == .medium ? 300 : (density == .compact ? 140 : 110)),
                 maxWidth: 520
             )
             .layoutPriority(1)
 
-            if density != .minimal {
+            if density == .minimal {
+                MoreControlsButton(level: .minimal)
+                    .buttonStyle(IconButtonStyle())
+                    .fixedSize()
+            } else {
             HStack(spacing: 0) {
                 if density == .full { VolumeControl().padding(.trailing, 6) }
                 OutputButton()
@@ -274,6 +292,7 @@ struct PlayerBar: View {
                         .foregroundStyle(model.showInspector && model.inspectorTab == .lyrics ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                 }
                 .help("Lyrics")
+                if !tight {
                 Button {
                     model.path = []
                     model.sidebar = .sharedQueue
@@ -284,6 +303,7 @@ struct PlayerBar: View {
                 }
                 .help(DeviceConnect.guests.enabled ? "Shared Queue: on, \(DeviceConnect.guests.connected.count) guest\(DeviceConnect.guests.connected.count == 1 ? "" : "s") connected"
                       : SharedQueueClient.shared.joined ? "Shared Queue: joined \(SharedQueueClient.shared.hostName)" : "Shared Queue")
+                }
                 Button {
                     model.toggleInspector(.queue)
                 } label: {
@@ -301,6 +321,7 @@ struct PlayerBar: View {
                     }
                     .help("Switch to Mini Player")
                 }
+                if density != .full { MoreControlsButton(level: density == .medium ? .medium : .compact) }
             }
             .buttonStyle(IconButtonStyle())
             .fixedSize()
@@ -309,6 +330,59 @@ struct PlayerBar: View {
         .padding(.horizontal, 14)
         .padding(.vertical, 8)
         .glassEffect(.regular, in: .rect(cornerRadius: 22))
+    }
+}
+
+/// What a narrow player bar has no room for, one click away: the like button, volume and the
+/// rest, so nothing becomes unreachable when the window is small.
+struct MoreControlsButton: View {
+    enum Level { case medium, compact, minimal }
+    let level: Level
+    @Environment(AppModel.self) private var model
+    @Environment(\.openWindow) private var openWindow
+    @Environment(\.dismissWindow) private var dismissWindow
+    @ViewState private var showing = false
+
+    var body: some View {
+        Button {
+            showing.toggle()
+        } label: {
+            Image(systemName: "ellipsis.circle").foregroundStyle(.secondary)
+        }
+        .help("More Controls")
+        .accessibilityLabel("More Controls")
+        .popover(isPresented: $showing, arrowEdge: .top) {
+            VStack(alignment: .leading, spacing: 12) {
+                VolumeControl(width: 170)
+                if level != .medium {
+                    let liked = model.player.currentSong.map { model.library.isLiked($0.id) } ?? false
+                    HStack(spacing: 14) {
+                        Button { model.player.toggleLikeCurrent() } label: {
+                            Label(liked ? "Liked" : "Like", systemImage: liked ? "heart.fill" : "heart")
+                        }
+                        .disabled(model.player.currentSong == nil)
+                        if level == .minimal {
+                            Button { showing = false; model.toggleInspector(.lyrics) } label: { Label("Lyrics", systemImage: "quote.bubble") }
+                            Button { showing = false; model.toggleInspector(.queue) } label: { Label("Up Next", systemImage: "list.bullet") }
+                        }
+                    }
+                    if level == .minimal {
+                        HStack(spacing: 6) {
+                            OutputButton()
+                            AutoMixButton()
+                        }
+                        .buttonStyle(IconButtonStyle())
+                    }
+                    HStack(spacing: 14) {
+                        Button { showing = false; model.path = []; model.sidebar = .sharedQueue } label: { Label("Shared Queue", systemImage: "person.2.wave.2") }
+                        Button { showing = false; openWindow(id: "mini"); dismissWindow(id: "main") } label: { Label("Mini Player", systemImage: "pip.enter") }
+                    }
+                }
+            }
+            .buttonStyle(.borderless)
+            .padding(14)
+            .fixedSize()
+        }
     }
 }
 

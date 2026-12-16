@@ -72,7 +72,7 @@ struct Concert: Codable, Hashable, Identifiable {
     /// When general sale starts, if that is still to come.
     var onSale: Date?
     var notes: String?
-    /// "ticketmaster" or "musicbrainz".
+    /// "ticketmaster", "musicbrainz" or "songkick".
     var source: String
 
     /// Kilometres from the chosen location, set when concerts are ranked.

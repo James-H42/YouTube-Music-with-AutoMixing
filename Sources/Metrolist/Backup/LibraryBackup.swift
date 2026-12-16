@@ -28,6 +28,9 @@ enum LibraryBackup {
         "showMenuBarPlayer", "miniPlayerOnTop", "fullScreenLyrics", "showRomanization", "autoMix", "mixLength", "mixStyle", "mixKeyMatch", "mixStems",
         "mixSampleLookup", "mixOrdersQueue", "mixAlbums", "volume", "accountPlayback", "lyricsProviderOrder", "lyricsProvidersDisabled",
         "lyricsPreferWordSynced", "outputDeviceUID", "hideAIArtists", "bitPerfect", "exclusiveOutput",
+        // Added in 3.0.
+        "hideAIMusic", "resumeOnLaunch", "dockProgress", "alwaysShowBackgroundVocals",
+        "concertsSongkick", "showWhatsNew", "backupSchedule", "backupKeep", "preferLocalFiles",
     ]
 
     private static let plainFiles = ["library.json", "mixes.json", "samples.json", "eq.json", "blocked.json"]
@@ -39,6 +42,7 @@ enum LibraryBackup {
     /// Whether `name` is an entry a backup may contain, and so may be restored.
     static func isAllowed(_ name: String) -> Bool {
         if plainFiles.contains(name) || name == "settings.json" || name == BackupName.manifest { return true }
+        if isListeningLog(name) { return true }
         if name.hasPrefix("lyrics/"), name.hasSuffix(".user.json") {
             let id = String(name.dropFirst(7).dropLast(10))
             return ForeignBackup.isYouTubeVideoId(id)
@@ -52,6 +56,13 @@ enum LibraryBackup {
 
     enum BackupName { static let manifest = "backup.json" }
 
+    /// A year's listening tally for Wrapped ("listening-2026.json").
+    static func isListeningLog(_ name: String) -> Bool {
+        guard name.hasPrefix("listening-"), name.hasSuffix(".json") else { return false }
+        let year = name.dropFirst(10).dropLast(5)
+        return year.count == 4 && year.allSatisfy(\.isNumber)
+    }
+
     // MARK: Writing
 
     @discardableResult
@@ -63,6 +74,9 @@ enum LibraryBackup {
         zip.add(BackupName.manifest, try encoder.encode(Manifest(formatVersion: formatVersion, app: appName, createdAt: Date(), includesAnalysis: includeAnalysis)))
         for name in plainFiles {
             if let data = try? Data(contentsOf: root.appendingPathComponent(name)) { zip.add(name, data); count += 1 }
+        }
+        for file in (try? FileManager.default.contentsOfDirectory(at: root, includingPropertiesForKeys: nil)) ?? [] where isListeningLog(file.lastPathComponent) {
+            if let data = try? Data(contentsOf: file) { zip.add(file.lastPathComponent, data); count += 1 }
         }
         let lyrics = root.appendingPathComponent("Lyrics", isDirectory: true)
         for file in (try? FileManager.default.contentsOfDirectory(at: lyrics, includingPropertiesForKeys: nil)) ?? [] where file.lastPathComponent.hasSuffix(".user.json") {
