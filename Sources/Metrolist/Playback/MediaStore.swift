@@ -200,8 +200,11 @@ struct OpenedMedia {
     let source: ByteSource
     let download: ProgressiveDownload?
     let record: MediaRecord?
+    /// A file in Local Music.
+    var localURL: URL? = nil
 
     var fileURL: URL? {
+        if let localURL { return localURL }
         if let record { return AppPaths.media.appendingPathComponent(record.fileName) }
         return download?.fileURL
     }
@@ -252,7 +255,13 @@ final class MediaStore {
 
     // MARK: - Queries
 
-    func isAvailableOffline(_ videoId: String) -> Bool { records[videoId] != nil }
+    func isAvailableOffline(_ videoId: String) -> Bool { records[videoId] != nil || LocalLibrary.shared.fileURL(videoId) != nil }
+
+    /// The whole audio file of a song, when it is on this Mac (cached, downloaded or Local Music).
+    func file(for videoId: String) -> URL? {
+        if videoId.hasPrefix("local:") { return LocalLibrary.shared.fileURL(videoId) }
+        return records[videoId].map { AppPaths.media.appendingPathComponent($0.fileName) }
+    }
 
     func isDownloaded(_ videoId: String) -> Bool { records[videoId]?.pinned == true }
 
@@ -328,9 +337,22 @@ final class MediaStore {
 
     /// Returns a playable source for a song, starting a cached download when it isn't on disk yet.
     func open(videoId: String) -> OpenedMedia {
+        if videoId.hasPrefix("local:") {
+            let url = LocalLibrary.shared.fileURL(videoId) ?? URL(fileURLWithPath: "/dev/null")
+            return OpenedMedia(videoId: videoId, source: FileByteSource(url: url), download: nil, record: nil, localURL: url)
+        }
         if var record = records[videoId] {
             let url = AppPaths.media.appendingPathComponent(record.fileName)
-            if FileManager.default.fileExists(atPath: url.path) {
+            // A cached copy shorter than it was recorded (cut off on disk, or by a crash while it
+            // was written) would stop part-way through the song: fetch it again, as Metrolist
+            // 14.1 does ("refetch songs whose cached copy is incomplete"). A download stays one.
+            let onDisk = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? Int64) ?? nil
+            if let onDisk, onDisk < record.bytes {
+                try? FileManager.default.removeItem(at: url)
+                records[videoId] = nil
+                if record.pinned { pinRequested.insert(videoId) }
+                scheduleSave()
+            } else if onDisk != nil {
                 record.lastAccess = Date()
                 records[videoId] = record
                 scheduleSave()
@@ -347,6 +369,7 @@ final class MediaStore {
     func isFetching(_ videoId: String) -> Bool { active[videoId] != nil }
 
     func prefetch(videoId: String) {
+        guard !videoId.hasPrefix("local:") else { return }
         guard records[videoId] == nil, active[videoId] == nil else { return }
         _ = startDownload(videoId)
     }
@@ -374,7 +397,9 @@ final class MediaStore {
         progress[videoId] = nil
         defer { pumpQueue() }
 
-        guard case .complete = download.state, let stream = download.stream, let partURL = download.fileURL else {
+        // A download that ended before the stream's announced length is not a whole song.
+        let truncated = download.stream?.contentLength.map { download.availableBytes < $0 } ?? false
+        guard case .complete = download.state, !truncated, let stream = download.stream, let partURL = download.fileURL else {
             if let partURL = download.fileURL { try? FileManager.default.removeItem(at: partURL) }
             if pinRequested.remove(videoId) != nil { failed.insert(videoId) }
             return
@@ -471,7 +496,7 @@ final class MediaStore {
     // MARK: - Downloads
 
     func download(_ videoIds: [String]) {
-        for videoId in videoIds {
+        for videoId in videoIds where !videoId.hasPrefix("local:") {
             failed.remove(videoId)
             // A music video or live performance keeps its picture too.
             if songProvider?(videoId)?.isMusicVideo == true { VideoDownloads.shared.download(videoId) }

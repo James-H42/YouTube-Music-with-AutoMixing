@@ -51,6 +51,19 @@ struct YouTubeClient {
         useMusicPlayerEndpoint: true
     )
 
+    /// The YouTube Music Android app, only for the player badge that marks AI-generated
+    /// music (web clients and search leave it out), as Metrolist reads it.
+    static let androidMusic = YouTubeClient(
+        id: "ANDROID_MUSIC",
+        clientName: "ANDROID_MUSIC",
+        clientVersion: "9.49.51",
+        clientId: "21",
+        userAgent: "com.google.android.apps.youtube.music/9.49.51 (Linux; U; Android 14) gzip",
+        osName: "Android",
+        osVersion: "14",
+        androidSdkVersion: "34"
+    )
+
     static let androidVR = YouTubeClient(
         id: "ANDROID_VR_1_65_10",
         clientName: "ANDROID_VR",

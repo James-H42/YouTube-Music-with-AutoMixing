@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 UNIVERSAL=false
-VERSION="1.0"
+VERSION="3.0"
 for argument in "$@"; do
   if [[ "$argument" == "--universal" ]]; then UNIVERSAL=true; else VERSION="$argument"; fi
 done
@@ -26,7 +26,14 @@ fi
 [[ -x "$BINARY" ]] || { echo "Release build failed"; exit 1; }
 
 mkdir -p build dist
-if [[ ! -f build/AppIcon.icns ]]; then
+# The icon is Resources/AppIcon.icon (an Icon Composer document). Its compiled forms,
+# Resources/Assets.car (Liquid Glass: light, dark, clear and tinted) and Resources/AppIcon.icns
+# (older systems and Finder previews), are checked in, so building needs no full Xcode. After
+# changing the icon, recompile them with:
+#   xcrun actool Resources/AppIcon.icon --compile <out> --platform macosx \
+#     --minimum-deployment-target 26.0 --app-icon AppIcon --output-partial-info-plist <out>/info.plist
+if [[ ! -f Resources/AppIcon.icns || ! -f Resources/Assets.car ]]; then
+  echo "warning: Resources/AppIcon.icns or Assets.car missing; using the plain icon"
   swift Scripts/make-icon.swift build/AppIcon.iconset Resources/AppIcon-source.png >/dev/null 2>&1 && iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns
 fi
 
@@ -37,7 +44,11 @@ APP="dist/Metrolist+.app"
 mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
 cp "$BINARY" "$APP/Contents/MacOS/Metrolist+"
 strip -x "$APP/Contents/MacOS/Metrolist+" 2>/dev/null || true
-cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+if [[ -f Resources/AppIcon.icns && -f Resources/Assets.car ]]; then
+  cp Resources/AppIcon.icns Resources/Assets.car "$APP/Contents/Resources/"
+else
+  cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
+fi
 cp LICENSE "$APP/Contents/Resources/LICENSE" 2>/dev/null || true
 # AutoMix's beat model (Beat This!, MIT licence) and its front-end constants. Without them the
 # app falls back to its built-in beat tracker.
@@ -67,6 +78,7 @@ cat > "$APP/Contents/Info.plist" <<PLIST
   <key>CFBundleIdentifier</key><string>app.metrolist.mac.automix</string>
   <key>CFBundleExecutable</key><string>Metrolist+</string>
   <key>CFBundleIconFile</key><string>AppIcon</string>
+  <key>CFBundleIconName</key><string>AppIcon</string>
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>${VERSION}</string>
   <key>CFBundleVersion</key><string>$(date +%Y%m%d%H%M)</string>

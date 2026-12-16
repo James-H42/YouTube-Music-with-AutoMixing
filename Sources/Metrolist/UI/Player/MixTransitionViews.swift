@@ -55,6 +55,8 @@ struct MixCoverStage: View {
             }
             ForEach(entries) { entry in
                 ArtworkView(url: entry.song.thumbnail, size: layout.size, cornerRadius: 16, pixelSize: 1000)
+                    // Apple Music's animated cover, while this is the only cover showing.
+                    .overlay { if !paired { PlayerMotionCover(song: entry.song, cornerRadius: 16) } }
                     .shadow(color: .black.opacity(0.45), radius: 30, y: 14)
                     .offset(x: entry.incoming ? layout.shift : -layout.shift)
                     .transition(mixing
@@ -110,5 +112,33 @@ struct MixBackdrop: View {
         ArtworkView(url: song.thumbnail, size: max(size.width, size.height), cornerRadius: 0, pixelSize: 240)
             .blur(radius: 90, opaque: true)
             .frame(width: size.width, height: size.height)
+    }
+}
+
+
+/// The playing album's animated cover in the full-screen player, from Apple Music, when
+/// "Play animated album covers" is on and Apple has one. The player bar and the Mini Player
+/// keep the still cover. It shows only once its first frame is ready, so the still cover
+/// stays underneath until then (and when there is none).
+struct PlayerMotionCover: View {
+    @Environment(AppModel.self) private var model
+    let song: Song
+    let cornerRadius: CGFloat
+    @ViewState private var motion: URL?
+
+    var body: some View {
+        let enabled = model.settings.animatedAlbumCovers
+        ZStack {
+            if enabled, let motion {
+                LoopingVideoView(url: motion) { if WindowTest.isEnabled { print("animated cover showing in the full-screen player") } }
+                    .clipShape(.rect(cornerRadius: cornerRadius))
+                    .allowsHitTesting(false)
+            }
+        }
+        .task(id: "\(song.album?.name ?? "")|\(song.artists.first?.name ?? "")|\(enabled)") {
+            motion = nil
+            guard enabled, let album = song.album?.name, let artist = song.artists.first?.name, !song.isVideo else { return }
+            motion = await AppleMusicArtwork.shared.album(title: album, artist: artist)?.video
+        }
     }
 }

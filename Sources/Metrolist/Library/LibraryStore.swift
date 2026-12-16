@@ -46,6 +46,8 @@ private struct LibraryData: Codable {
     /// The listener's order of the sidebar's playlists (`SidebarPlaylist.id`s). Playlists
     /// not in it yet (new ones) follow, in the order they were added.
     var sidebarOrder: [String] = []
+    /// When each album or playlist was last started from its page, by item id.
+    var collectionPlays: [String: Date] = [:]
 
     init() {}
 
@@ -61,6 +63,7 @@ private struct LibraryData: Codable {
         playCounts = (try? container.decode([String: Int].self, forKey: .playCounts)) ?? [:]
         synced = (try? container.decode([String: [String]].self, forKey: .synced)) ?? [:]
         sidebarOrder = (try? container.decode([String].self, forKey: .sidebarOrder)) ?? []
+        collectionPlays = (try? container.decode([String: Date].self, forKey: .collectionPlays)) ?? [:]
     }
 }
 
@@ -135,6 +138,7 @@ final class LibraryStore {
     func song(_ id: String) -> Song? { data.songs[id] }
 
     func songs(_ ids: [String]) -> [Song] { ids.compactMap { data.songs[$0] } }
+    var allSongs: [Song] { Array(data.songs.values) }
 
     /// Stores song metadata so it can be shown later without a network connection.
     func remember(_ songs: [Song]) {
@@ -371,7 +375,26 @@ final class LibraryStore {
     /// How often each song has been played, by song id.
     var playCounts: [String: Int] { data.playCounts }
 
+    /// Notes that an album or playlist was started from its page, for "Recently Played".
+    func recordCollectionPlay(_ id: String) {
+        data.collectionPlays[id] = Date()
+        scheduleSave()
+    }
+
+    /// When each album was last heard (any of its songs in the history) or started, and when
+    /// each playlist was last started, by item id.
+    var lastPlayed: [String: Date] {
+        var result = data.collectionPlays
+        for entry in data.history {
+            guard let album = data.songs[entry.songId]?.album?.id else { continue }
+            if let known = result[album], known >= entry.date { continue }
+            result[album] = entry.date
+        }
+        return result
+    }
+
     func recordPlay(_ song: Song) {
+        ListeningLog.shared.record(song)
         remember([song])
         data.history.insert(HistoryEntry(songId: song.id, date: Date()), at: 0)
         if data.history.count > 1_000 { data.history.removeLast(data.history.count - 1_000) }
@@ -382,6 +405,8 @@ final class LibraryStore {
     func clearHistory() {
         data.history = []
         data.playCounts = [:]
+        data.collectionPlays = [:]
+        ListeningLog.shared.clear(WrappedSchedule.year(of: Date()))
         scheduleSave()
     }
 

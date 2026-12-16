@@ -1,55 +1,146 @@
 <div align="center">
 
-<img src="docs/images/icon.png" alt="App icon" width="128" />
+<img src="docs/images/icon.png" alt="Metrolist+ app icon" width="128" />
 
-<h1>YouTube Music with AutoMix (Metrolist+)</h1>
+<h1>Metrolist+</h1>
 
-**A native macOS YouTube Music client that mixes songs the way a DJ does.**<br/>
-It tracks beats, finds samples and separates stems on your Mac, matches the beats between songs,<br/>
-and adds bit-perfect output, synced lyrics and a music-video player, in SwiftUI with Liquid Glass.
+**YouTube Music, native to macOS: ad-free streaming, smart AutoMix transitions and your own lossless files.**<br/>
+Stream YouTube Music without ads, keep your library in sync, and add your own FLAC, ALAC and Dolby Atmos files.<br/>
+AutoMix plans each transition from beats, key and known samples. Built in SwiftUI with Liquid Glass.
 
 <br/>
 
-[![Download the latest release](https://img.shields.io/github/v/release/James-H42/YouTube-Music-with-AutoMixing?label=download&color=34C759)](https://github.com/James-H42/YouTube-Music-with-AutoMixing/releases/latest)
+[![Latest release](https://img.shields.io/github/v/release/James-H42/YouTube-Music-with-AutoMixing?label=release&color=34C759)](https://github.com/James-H42/YouTube-Music-with-AutoMixing/releases/latest)
+[![Downloads](https://img.shields.io/github/downloads/James-H42/YouTube-Music-with-AutoMixing/total?color=0A84FF)](https://github.com/James-H42/YouTube-Music-with-AutoMixing/releases)
+[![Stars](https://img.shields.io/github/stars/James-H42/YouTube-Music-with-AutoMixing?style=flat&color=FFD60A)](https://github.com/James-H42/YouTube-Music-with-AutoMixing/stargazers)
 ![macOS 26+](https://img.shields.io/badge/macOS-26%2B-000000?logo=apple&logoColor=white)
+![Apple silicon](https://img.shields.io/badge/Apple%20silicon-M1%20and%20later-8E8E93)
 ![Swift 6.2](https://img.shields.io/badge/Swift-6.2-F05138?logo=swift&logoColor=white)
-![SwiftUI · Liquid Glass](https://img.shields.io/badge/SwiftUI-Liquid%20Glass-0A84FF)
-![Core ML](https://img.shields.io/badge/Core%20ML-on--device-34C759)
-![No dependencies](https://img.shields.io/badge/dependencies-none-8E8E93)
-![License GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)
+![No package dependencies](https://img.shields.io/badge/package%20dependencies-none-8E8E93)
+[![License GPL-3.0](https://img.shields.io/github/license/James-H42/YouTube-Music-with-AutoMixing?color=blue)](LICENSE)
 
 <br/>
 
-<img src="docs/images/player-transition.jpg" alt="The full-screen player during an AutoMix transition, with Daft Punk's Discovery cover and Kanye West's Graduation cover side by side and the background split between their colours" width="100%" />
+<a href="https://github.com/James-H42/YouTube-Music-with-AutoMixing/releases/latest"><img src="https://img.shields.io/badge/Download%20for%20Mac-Metrolist%2B.zip-000000?style=for-the-badge&logo=apple&logoColor=white" alt="Download Metrolist+ for Mac" /></a>
 
-<sub>Harder, Better, Faster, Stronger mixing into Stronger. AutoMix found the sample, slowed Daft Punk to 84 % speed and three semitones lower, and brought Kanye in on the bar.</sub>
+<br/><br/>
+
+<img src="docs/images/banner.jpg" alt="Metrolist+ on a MacBook Air, playing an AutoMix transition from P.Y.T. (Pretty Young Thing) into Good Life on a known sample" width="100%" />
 
 </div>
 
----
+> [!WARNING]
+> Metrolist+ is an unofficial client. Using it to access YouTube Music may break YouTube's Terms of Service, and you use it at your own risk. See the [disclaimer](#disclaimer).
 
-## Overview
+## What's new in 3.0
 
-This is a complete YouTube Music app for the Mac, written from scratch in Swift. It is inspired by
-[Metrolist](https://github.com/MetrolistGroup/Metrolist)'s Android app and was built to be a desktop
-app native to macOS. Metrolist+ is a separate project not affiliated with, endorsed by or maintained by the Metrolist project.
-The app is one Swift package and uses only Apple's frameworks, with no third-party dependencies.
+- **Local Music.** Add folders of FLAC, ALAC, MP3, AAC, Opus, WAV, AIFF or E-AC-3 files. Albums you also stream get a version picker with Lossless, Hi-Res Lossless and Dolby Atmos badges.
+- **Karaoke.** Turn the vocals down, or off, on any song apart from music videos and Atmos or surround files. The stem model AutoMix already uses removes them on your Mac. Songs play straight through, without AutoMix, while karaoke is on.
+- **Lyrics in the Apple Music style.** Words lift as they are sung, three dots fill instrumental breaks, and all six lyric sources are asked at once.
+- **Faster concerts.** Upcoming concerts by the artists you play most, now with Songkick listings, also shown on Home.
+- **Library tools.** New sorts and filters, a searchable playlist picker, scheduled backups and a filter for AI-labelled songs. Dock progress and resume on launch are there to turn on.
+- **Animated artwork.** Turn on Apple Music's animated covers in the full-screen player, and animated artist pictures with the artist's logo, in Settings › General.
 
-Its main feature is AutoMix. Instead of a crossfade, AutoMix plans a transition for every pair of
-songs. It analyses each song on your Mac for tempo, beats and bars, key, harmony, sections and
-where the singing is, then looks for the point where the two songs fit. The result can be a
-blend between phrases with the beats matched, a hand-over on words both songs sing, a dissolve
-between passages that sound alike, or the record the next song samples, brought up to the right
-speed. It can split both songs into vocals, drums and bass during the transition, so one singer
-stops before the other starts and the basslines swap halfway. The app shows and explains every
-transition, and you can edit any of them.
+The full list is in the [release notes](docs/RELEASE_NOTES_v3.0.md).
 
-Other features include: bit-perfect output to a DAC, word-synced lyrics, romaji support for
-Japanese, Chinese and Korean, a full-screen music-video player that plays up to 4K,
-support for Apple Music's animated covers, display concerts near a place you choose, scrobbling, and a shared queue
-that friends can add to from the Metrolist mobile application (v14.0 and onwards).
+## Features
 
----
+### AutoMix
+- Beat-matched transitions placed on phrase boundaries, planned for every pair of songs
+- Sample detection through MusicBrainz, and Genius with your own free token, so a song can mix into the record it samples
+- Stem separation with HT-Demucs and beat tracking with Beat This!, both on your Mac through Core ML
+- A transition editor with waveforms, curves, presets and alternative plans
+
+### Listening
+- Home, Explore, search, albums, artists and playlists from YouTube Music, signed in or not
+- No ads, a queue with Play Next, Start Radio and Autoplay, and downloads for offline play
+- Local Music with versions, quality badges and matching to YouTube Music albums
+- Karaoke with a vocal level slider
+- A mini player, an optional menu-bar player and macOS Now Playing
+
+### Sound
+- Bit-perfect output that runs your DAC at each song's own sample rate. AutoMix and karaoke pause while it is on
+- Exclusive (hog) mode and a live view of the signal path
+- An equaliser with presets and AutoEq headphone profiles
+- Loudness normalisation with a limiter
+
+### Lyrics
+- Word-synced lyrics from Better Lyrics, LRCLIB, SimpMusic, lrc.red, Limusic and YouTube Music
+- Romanised readings for Japanese, Korean, Chinese, Cyrillic, Greek, Thai and more
+- Background vocals, duet layout, songwriter credits and timing edits
+
+### Music videos
+- A full-screen music-video player, up to 4K on Macs with an AV1 decoder (M3 and later), with lyrics or Up Next beside the picture
+- Video downloads for offline viewing
+
+### Together
+- A shared queue that friends on your network add to from Metrolist on Android or another Mac, and AutoMix mixes their picks in
+- Last.fm and ListenBrainz scrobbling, and Discord presence
+
+### Your data
+- Backups of your library without your credentials, on a daily or weekly schedule
+- Imports from Metrolist, InnerTune, ViMusic and Kreate, and playlists from Spotify, Apple Music, Deezer, CSV or text
+
+## Screenshots
+
+### Streaming and your own files
+
+Metrolist+ streams songs, albums and music videos from YouTube Music with no ads and no subscription. Sign in and your likes, playlists, albums and artists sync both ways. Add folders of your own files and they join the same library. Lossless files play bit-perfect at their own sample rate, and Dolby Atmos files play as a stereo fold-down. When you own an album that you also stream, both versions share one album page, and a picker switches between your copy and YouTube Music.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/card-free.jpg" alt="Home on a MacBook Air, with YouTube Music's mixes and playlists" /></td>
+    <td width="50%"><img src="docs/images/card-local.jpg" alt="The Local Music grid of RADWIMPS and YOASOBI albums from the listener's own folders" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/card-versions.jpg" alt="The album page for Your Name., with a version picker set to a Hi-Res Lossless vinyl rip from Local Music" /></td>
+    <td width="50%"><img src="docs/images/card-video.jpg" alt="The official Virtual Insanity music video playing full screen" /></td>
+  </tr>
+</table>
+
+### AutoMix
+
+AutoMix replaces the fixed crossfade with a transition planned for each pair of songs. On your Mac, it learns each track's tempo, beats, key, harmony and sections. Then it chooses where and how to hand over. It might blend on matched beats between phrases, switch on a line both songs sing, or play into the record the next song samples at its real speed. With the stem model, it splits vocals, drums and bass so the singers don't overlap. Hold the AutoMix button to see why it chose each plan, and change it. AutoMix is off until you turn it on.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/card-automix.jpg" alt="The full-screen player moving from P.Y.T. (Pretty Young Thing) into Good Life, labeled Known sample, 4 bars" /></td>
+    <td width="50%"><img src="docs/images/card-automix-editor.jpg" alt="The transition editor, with both songs' waveforms, volume curves, BPM and key, and the reason for the plan" /></td>
+  </tr>
+</table>
+
+### Lyrics, karaoke and sound
+
+Lyrics are synced word by word, with romanization for Japanese (dictionary readings), Korean (Revised Romanization), Chinese (pinyin), Cyrillic, Greek and Thai. Karaoke turns the vocals down or off on your Mac. The parametric equalizer takes up to ten filters, presets, and AutoEq profiles for your headphones.
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/images/card-lyrics.jpg" alt="Synced lyrics for YOASOBI's Yoru ni Kakeru, with romanization under each line" /></td>
+    <td width="50%"><img src="docs/images/card-karaoke.jpg" alt="Karaoke on for ABBA's Dancing Queen, with the vocal slider turned down beside the lyrics" /></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/images/card-equalizer.jpg" alt="The equalizer with the AutoEq profile for Sennheiser HD 600 loaded" /></td>
+    <td width="50%"><img src="docs/images/card-native.jpg" alt="An artist page in the native SwiftUI interface with Liquid Glass" /></td>
+  </tr>
+</table>
+
+### Your phone as the remote
+
+Pair Metrolist for Android with your Mac on the same Wi-Fi network, using a six-digit code. Then play, pause, skip, seek and queue from your phone while AutoMix keeps running on the Mac. Metrolist for Android is a separate app by its own developers.
+
+<img src="docs/images/card-remote.jpg" alt="Get Lucky playing on a MacBook Air and in Metrolist for Android on a phone beside it" width="100%" />
+
+<sub>The MacBook Air frame comes from Apple's Design Resources and is used under Apple's license for mock-ups. That license doesn't allow it to be extracted or reused outside these images.</sub>
+
+## Install
+
+You need a Mac with Apple silicon (M1 or later) and macOS 26 or later.
+
+1. Download `Metrolist+.zip` from the [latest release](https://github.com/James-H42/YouTube-Music-with-AutoMixing/releases/latest) and unzip it.
+2. Move Metrolist+ to your Applications folder and open it.
+3. The app is not notarised, so macOS stops it the first time. Open System Settings, go to Privacy & Security and click Open Anyway.
+
+The download includes both machine-learning models. Then, if you like, sign in from the Account pane of Settings to bring your library. Press ⌥⌘M or click the AutoMix button in the player bar to turn AutoMix on.
 
 ## AutoMix
 
@@ -57,216 +148,34 @@ that friends can add to from the Metrolist mobile application (v14.0 and onwards
 <img src="docs/images/automix-transition.gif" alt="Animation of the transition view. The next song's cover slides in beside the playing one, then moves to the centre when the next song takes over" width="80%" />
 </div>
 
-When a transition begins, the next song's cover slides in beside the playing one, and the
-background blends the colours of both covers. Half-way through, the next song takes over. The old
-cover slides away and the new one moves to the centre. The controls stay where they are.
+AutoMix plans each transition instead of fading by a fixed number of seconds. It analyses every song once, on your Mac, for its tempo, beats, bars, key, harmony, sections and vocals. For each pair of songs it then picks one of these transitions.
 
-### How AutoMix plans a transition
+- A **blend** with the beats matched, placed between phrases.
+- A **lyric match**, which hands over on a line both songs sing.
+- A **sound match**, which dissolves between passages that sound alike.
+- A **sample match**, which plays into the record the next song samples at its real speed and pitch. Good Life uses P.Y.T. at 67 % speed.
+- A **tempo match** for songs up to 20 % apart, or a **tempo ramp** for songs 12 to 20 % apart when nothing lines up.
+- A **fade** when nothing lines up.
 
-1. **It analyses each song once.** The app measures each cached song on the Mac. It finds the
-   tempo, a beat grid and bar lines, the key, the harmony of every beat as chroma, the tone
-   colour, the band levels, the section boundaries and a three-band waveform. A small neural beat
-   tracker, [Beat This!](https://github.com/CPJKU/beat_this) from
-   [ISMIR 2024](https://doi.org/10.5281/zenodo.14877491), runs through Core ML. It catches the
-   songs where the classic tracker counts the wrong pulse, which happens often in fast J-pop and
-   vocaloid.
-2. **It looks for a reason to mix.** For each pair the planner searches both songs for the
-   following kinds of transition.
-   - A **Mix** or **Blend** overlaps the songs between phrase boundaries with the beats matched.
-     The planner scores each one for lost material, clashing vocals, key and energy.
-   - A **Lyric match** hands over on a line both songs sing, when the lyrics have word timing.
-   - A **Sound match** dissolves between passages whose harmony and tone colour agree.
-   - A **Known sample** or **Sample match** follows the next song's sample of the playing one at
-     its real speed and pitch. Good Life uses P.Y.T. at 67 % speed, yet higher in pitch. Sample
-     links come from MusicBrainz, and from Genius if you add a token. When no link is documented,
-     a learned sample gate decides whether the songs really share material. The gate is a
-     logistic model on six measurements of the match.
-   - A **Tempo match** or **tempo ramp** moves the playing song to the next one's tempo when the
-     two are 12 to 20 % apart.
-   - A **Fade** is the fallback. When nothing lines up, a clean fade sounds better than a forced
-     mix.
-3. **It changes tempo and key before the overlap, never during it.** The playing song moves to
-   the new tempo and key over 12 to 32 seconds before the transition, the way a DJ adjusts the
-   pitch fader before bringing in the next record. Then both songs run beat for beat. The engine
-   starts the incoming deck at an exact time on the audio clock, and a phase lock adjusts its speed
-   to keep the beats together. A Tempo match between unrelated songs may change speed by at most
-   20 % and pitch by at most two semitones, the range real DJs almost always stay within. A tempo
-   ramp can speed a song up by as much as 25 %, and songs that share a sample can go further.
-4. **It separates the stems, when the model is installed.** "Mix with stems" is on by default, and
-   the release download includes the model it needs. HT-Demucs from
-   [ICASSP 2023](https://doi.org/10.1109/ICASSP49357.2023.10096956) runs through Core ML. As soon
-   as the planner decides a transition with the beats matched, of two bars or more, the app splits
-   the two overlapping passages into vocals, drums, bass and the rest. It follows the stem rules of
-   [Mosaikbox](https://doi.org/10.5281/zenodo.14877463). When both songs sing at once, the outgoing
-   vocals stop on the beat before the incoming vocals start. The basslines swap halfway, and in
-   blends and tempo matches the drums hand over. Fades and loops play whole songs.
-5. **It orders the queue.** AutoMix re-orders the songs Autoplay lines up so each one mixes well
-   out of the one before. The weights come from 501 transitions in 28 DJ-made sequences.
+The playing song moves to the next song's tempo and key before the overlap, the way a DJ sets the pitch fader. With the stem model installed, AutoMix splits both songs into vocals, drums, bass and the rest, so one singer stops before the other starts and the basslines swap halfway. It also re-orders the songs Autoplay lines up, with weights taken from 501 transitions in 28 DJ-made sequences.
 
-The parts meet in one object, the mix plan. Analysis describes each song once, when the app caches
-it. When a song comes up next, the planner reads both songs' analyses, their lyrics and the sample
-database, lets the sample gate and the tempo limit rule out what doesn't fit, and picks a plan.
-With stems on, the separator processes the overlap straight away. Shortly before the mix point the
-player hands the plan to the engine, which performs it, and the editor and the full-screen player
-show that same plan. The [AutoMix paper](docs/paper/automix-paper.pdf) explains each part, how
-they were tested, and what AutoMix can't do yet.
+Hold the AutoMix button or press ⌥⌘E to open the transition editor. Each plan explains why AutoMix chose it, and you can move the mix point, draw the curves or pick another plan.
 
-### The transition editor
+The [AutoMix paper](docs/paper/automix-paper.pdf) describes each part and how it was tested against DJ-mixed albums, Spotify's "Mixed By" playlists and published research on 20,765 DJ transitions. The more detailed notes are under [Under the hood](#under-the-hood).
 
-<div align="center">
-<img src="docs/images/mix-editor.jpg" alt="The transition editor, with both songs' waveforms and volume curves, BPM and key badges, the plan's explanation, presets and alternatives" width="62%" />
-</div>
+## FAQ
 
-Hold the AutoMix button, or press ⌥⌘E, to open the transition editor. Drag a waveform to move its
-mix point. Drag the curves for volume, bass, mids, highs, filter and echo. Try a preset, which can
-be Fade, Blend, Rise, Cut, Echo Out or Loop, or pick one of AutoMix's other proposals. Each
-proposal says why the planner chose it. In this example AutoMix found that Stronger samples
-Harder, Better, Faster, Stronger, and it also offers a hand-over on the line both songs sing.
+**Do I need YouTube Music Premium?** No. Metrolist+ plays music with or without an account. Signing in brings your library, likes, playlists and history.
 
-### How AutoMix is measured
+**Does it work on Intel Macs?** The release download is for Apple silicon only. `Scripts/make-dist.sh --universal` builds a copy with an Intel version as well, for Intel Macs on macOS 26. That build needs full Xcode, and the copy is not tested on Intel.
 
-AutoMix is checked against what DJs and streaming services do in practice. The test sets are
-DJ-mixed albums, Spotify's "Mixed By" playlists, curated sample pairs and published research on
-20,765 DJ transitions by [Kim et al. at ISMIR 2020](https://doi.org/10.5281/zenodo.4245544). The
-beat model, the sample gate and the queue order were trained or tuned on these sets. After every
-change, a set of transitions approved by ear must plan byte-for-byte the same. The details are in
-[`docs/AUTOMIX_REFERENCE_MIXES.md`](docs/AUTOMIX_REFERENCE_MIXES.md) and
-[`Tools/ml/README.md`](Tools/ml/README.md), and the technical paper is
-[`docs/paper/automix-paper.pdf`](docs/paper/automix-paper.pdf).
+**Where are my files and settings?** Your library, cache and AutoMix data are in `~/Library/Application Support/Metrolist`. Settings are in macOS's preferences for `app.metrolist.mac.automix`. Local Music stays in your own folders, which the app only reads. Your sign-in is kept in the Keychain and never goes into backups.
 
----
+**Why do some features need a model?** Beat tracking and stem separation use two Core ML models. Both are in the release download. A build from source has the beat model and can make the stem model, as [Build from source](#build-from-source) explains.
 
-## Features
+## Build from source
 
-<table>
-  <tr>
-    <td width="50%" valign="top">
-
-#### Listening
-- Search, Home, Explore, albums, artists and playlists from YouTube Music
-- Your library, liked songs, playlists and history, signed in or not
-- A queue with Play Next, Start Radio and Autoplay
-- Downloads, and a cache with a size limit for offline play
-- A mini player, a menu-bar player and macOS Now Playing
-
-</td>
-    <td width="50%" valign="top">
-
-#### AutoMix
-- Transitions with the beats matched, placed on phrases, planned for every pair
-- Sample detection through MusicBrainz and Genius, with a learned sample gate
-- Stem separation with HT-Demucs and beat tracking with Beat This!, both in Core ML
-- A transition editor with curves, presets and alternatives
-- Autoplay ordered for smooth mixes, and an animated transition view
-
-</td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-
-#### Sound
-- Bit-perfect output, which runs the device at the song's own rate and leaves the samples untouched
-- Exclusive output in hog mode, and a live report of the signal path
-- An equaliser with presets and an AutoEq headphone search
-- Loudness normalisation with Quiet, Normal and Loud targets, and a limiter
-
-</td>
-    <td width="50%" valign="top">
-
-#### Lyrics
-- Word-synced karaoke lyrics from Better Lyrics, LRCLIB, SimpMusic, lrc.red and YouTube Music
-- Readings for Japanese, Korean, Chinese as pinyin, Cyrillic, Greek, Thai and more
-- A choice of source order, a search of every source, and timing edits
-
-</td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-
-#### Music videos
-- Official music videos in a full-screen player, up to 4K on Macs that decode AV1 in hardware
-- Videos inside albums and playlists play as their audio release
-- Downloads keep the best picture, and lyrics or Up Next can sit beside the video
-
-</td>
-    <td width="50%" valign="top">
-
-#### Artwork and discovery
-- Apple Music's animated album covers and artist pictures
-- Concerts near a place you choose, from Ticketmaster and MusicBrainz
-- Artist links on every song, and filters for artists and AI-generated acts
-
-</td>
-  </tr>
-  <tr>
-    <td width="50%" valign="top">
-
-#### Together
-- A shared queue that friends on your network add songs to, which AutoMix mixes in
-- Device Connect, which lets Metrolist on Android control the Mac
-- Last.fm and ListenBrainz scrobbling, and Discord presence
-
-</td>
-    <td width="50%" valign="top">
-
-#### Your data
-- Backup and restore of your library, without your credentials
-- Imports from Metrolist, InnerTune, ViMusic and Kreate backups
-- Playlist imports from Spotify, Apple Music, Deezer, CSV or text
-
-</td>
-  </tr>
-</table>
-
----
-
-## Screenshots
-
-<table>
-  <tr>
-    <td width="50%"><img src="docs/images/home.jpg" alt="Home, with YouTube Music's mixes and playlists" /></td>
-    <td width="50%"><img src="docs/images/artist.jpg" alt="An artist page with a large banner" /></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Home</sub></td>
-    <td align="center"><sub>Artist</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/images/lyrics.jpg" alt="The full-screen player with synced lyrics beside the cover" /></td>
-    <td width="50%"><img src="docs/images/video.jpg" alt="The music-video player with glass controls" /></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Synced lyrics</sub></td>
-    <td align="center"><sub>Music videos</sub></td>
-  </tr>
-  <tr>
-    <td width="50%"><img src="docs/images/album.jpg" alt="An album page" /></td>
-    <td width="50%"><img src="docs/images/search.jpg" alt="Search results" /></td>
-  </tr>
-  <tr>
-    <td align="center"><sub>Album</sub></td>
-    <td align="center"><sub>Search</sub></td>
-  </tr>
-</table>
-
----
-
-## Getting started
-
-### Requirements
-
-- macOS 26 or later, on Apple silicon for the release build
-- The Xcode Command Line Tools with Swift 6.2, without the need for full Xcode
-
-### Download
-
-Download `Metrolist+.zip` from the
-[latest release](https://github.com/James-H42/YouTube-Music-with-AutoMixing/releases/latest), unzip
-it and move Metrolist+ to your Applications folder. The download includes both models and doesn't
-need the Command Line Tools. The first time you open the app, allow it in System Settings, under
-Privacy & Security.
-
-### Build and run
+You need the Xcode Command Line Tools with Swift 6.2 or later and the macOS 26 SDK. Full Xcode is needed only for the `--universal` build.
 
 ```bash
 git clone https://github.com/James-H42/YouTube-Music-with-AutoMixing.git
@@ -278,27 +187,12 @@ open build/Metrolist+.app
 Scripts/make-dist.sh [version]      # release: dist/Metrolist+.app and dist/Metrolist+.zip
 ```
 
-Release builds are ad-hoc signed and not notarised. macOS asks you to allow the app in System
-Settings, under Privacy & Security.
+Release builds are ad-hoc signed and not notarised.
 
-### The models
+- `Models/BeatThis.mlpackage`, the 10 MB Beat This! model, is in the repository, and the build bundles it.
+- `Models/HTDemucs.mlpackage`, the HT-Demucs model of about 200 MB, is too large for git. Without it, transitions play whole songs and karaoke is unavailable. To make it, set up the stems environment that [`Tools/ml/README.md`](Tools/ml/README.md) describes, with torch 2.7, demucs 4.0.1 and coremltools 9, then run `convert_demucs.py ../../Models` from `Tools/ml`. `make-dist.sh` bundles the model when it is there.
 
-- `Models/BeatThis.mlpackage`, the Beat This! model of 10 MB, is in the repository, and the build
-  bundles it.
-- `Models/HTDemucs.mlpackage`, the HT-Demucs model of about 200 MB, is in the release download but
-  is too large for git. A build from source doesn't have it until you make it. Without it everything
-  works, but transitions play whole songs and "Mix with stems" is unavailable. To make it, set up
-  the stems environment that [`Tools/ml/README.md`](Tools/ml/README.md) describes, with torch 2.7,
-  demucs 4.0.1 and coremltools 9. Then run `convert_demucs.py ../../Models` from `Tools/ml`.
-  `make-dist.sh` bundles the model when it is there.
-
-### First steps
-
-1. If you want your own library, sign in from the Account pane of Settings. This is optional.
-2. Click the AutoMix button in the player bar, or press ⌥⌘M, to switch AutoMix on.
-3. Open the full-screen player and watch the next transition, or hold the AutoMix button to see
-   how AutoMix planned it.
-4. With headphones or a DAC, switch on Bit-perfect output in the Sound pane of Settings.
+Metrolist+ is inspired by [Metrolist](https://github.com/MetrolistGroup/Metrolist) for Android. It is a separate Swift app. Several features follow Metrolist's design, but it is not affiliated with, endorsed by or maintained by the Metrolist project.
 
 ---
 
@@ -320,7 +214,7 @@ Sources/Metrolist/
   InnerTube/      YouTube Music API, stream resolution, Apple Music artwork
   Playback/       queue, audio engine, media cache, video picture, bit-perfect output
   Mix/            AutoMix: analysis, beat model, planner, sample lookups, sequencer, engine, stems
-  Concerts/       Ticketmaster and MusicBrainz listings, place search
+  Concerts/       Ticketmaster, MusicBrainz and Songkick listings, place search
   Lyrics/         lyrics sources, parsing, romanisation
   Library/        library, scrobbling, Discord, content filter
   Backup/         backups and imports
@@ -463,7 +357,7 @@ YouTube Music client with audiophile features, adapted to Core Audio.
 
 **Bit-perfect output.** This setting is in the Sound pane of Settings. The output runs at the song's
 own sample rate, which is 48 kHz for YouTube's streams, in its deepest format, so nothing resamples
-the audio. The equaliser, the limiter, loudness normalisation and AutoMix stay out of the path, and
+the audio. The equaliser, the limiter and loudness normalisation stay out of the path, AutoMix and karaoke pause, and
 the volume slider sets the output's own volume. You can also keep the output to this app alone,
 which Core Audio calls hog mode. The app undoes all of this when you turn the setting off or quit.
 YouTube's audio is still lossy Opus, so this setting keeps everything after the decoder from
@@ -493,8 +387,8 @@ the player bar picks any speaker, including AirPlay ones, and the Mac still rend
 
 These features came in from Metrolist v14.
 
-**Lyrics.** SimpMusic and lrc.red join Better Lyrics, LRCLIB and YouTube Music. You can set the
-order in which the app asks the sources, prefer word-synced lyrics, search every source and edit
+**Lyrics.** SimpMusic and lrc.red join Better Lyrics, LRCLIB and YouTube Music. You can choose
+which sources are used and which one wins, prefer word-synced lyrics, search every source and edit
 timings. AutoMix plans a pair again when a song's lyrics change.
 
 **Scrobbling.** The app scrobbles to Last.fm with your own API key and to ListenBrainz, and queues

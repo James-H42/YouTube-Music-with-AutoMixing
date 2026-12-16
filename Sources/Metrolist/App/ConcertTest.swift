@@ -22,6 +22,7 @@ enum ConcertTest {
         merging()
         classification()
         artistList()
+        songkick()
         if CommandLine.arguments.contains("--live") { await live() }
         print(failures == 0 ? "ALL PASSED\(skipped > 0 ? " (\(skipped) skipped)" : "")" : "\(failures) FAILED")
     }
@@ -247,6 +248,37 @@ enum ConcertTest {
         let artists = ConcertStore.artists(followed: followed, history: songs, playCounts: ["s1": 3, "s3": 9])
         check("artists: followed first, then the most played, each once", artists.map(\.name) == ["Coldplay", "Wolf Alice", "Kenshi Yonezu", "YOASOBI"], artists.map(\.name).joined(separator: ", "))
         check("artists: their YouTube Music pages are kept", artists.first?.channelId == "UCcoldplay")
+        // A followed artist played more comes before one played less.
+        let more = ConcertStore.artists(followed: followed, history: songs + [Song(id: "s5", title: "Bros", artists: [ArtistRef(name: "Wolf Alice", id: "UCwolf")])], playCounts: ["s5": 12])
+        check("artists: the most played followed artist comes first", more.map(\.name).prefix(2) == ["Wolf Alice", "Coldplay"], more.map(\.name).joined(separator: ", "))
+    }
+
+    /// Songkick's schema.org data, in the shape its artist calendars carry it.
+    private static func songkick() {
+        let page = """
+        <html><head><script type="application/ld+json">[{"@context":"http://schema.org","@type":"MusicEvent","name":"Wolf Alice @ OVO Arena Wembley","url":"https://www.songkick.com/concerts/111-wolf-alice-at-ovo-arena-wembley?utm_medium=organic","location":{"@type":"Place","name":"OVO Arena Wembley","address":{"@type":"PostalAddress","addressLocality":"London","addressCountry":"UK","streetAddress":"Arena Square"},"geo":{"@type":"GeoCoordinates","latitude":51.5585,"longitude":-0.2817}},"eventStatus":"https://schema.org/EventScheduled","startDate":"2027-02-11T19:30:00","performer":[{"@type":"MusicGroup","name":"Wolf Alice"},{"@type":"MusicGroup","name":"Support Act"}]}]</script>
+        <script type="application/ld+json">{"@type":"MusicEvent","name":"Wolf Alice @ Accor Arena","url":"https://www.songkick.com/concerts/222-x","location":{"name":"Accor Arena","address":{"addressLocality":"Paris","addressCountry":"FR"}},"eventStatus":"https://schema.org/EventCancelled","startDate":"2027-03-01"}</script>
+        <script type="application/ld+json">{"@type":"MusicEvent","name":"Wolf Alice @ Old Hall","url":"https://www.songkick.com/concerts/333-x","location":{"name":"Old Hall","address":{"addressCountry":"GB"}},"startDate":"2025-09-01T20:00:00"}</script>
+        <script type="application/ld+json">{"@type":"MusicGroup","name":"Wolf Alice"}</script></head></html>
+        """
+        let parsed = Songkick.parse(html: page, artist: "Wolf Alice")
+        check("songkick: every event is read, not the artist entry", parsed.count == 3, "\(parsed.count)")
+        let first = parsed.first
+        check("songkick: venue, place and coordinates", first?.venue.name == "OVO Arena Wembley" && first?.venue.countryCode == "GB" && first?.venue.city == "London" && first?.venue.latitude == 51.5585,
+              first.map { "\($0.venue.name) \($0.venue.countryCode ?? "-") \($0.venue.latitude ?? 0)" } ?? "none")
+        check("songkick: day, time and bill", first?.localDate == "2027-02-11" && first?.localTime == "19:30:00" && first?.performers.map(\.name) == ["Wolf Alice", "Support Act"])
+        check("songkick: the link loses its tracking", first?.ticketURL == "https://www.songkick.com/concerts/111-wolf-alice-at-ovo-arena-wembley", first?.ticketURL ?? "none")
+        check("songkick: cancelled is read", parsed.dropFirst().first?.status == .cancelled)
+        check("songkick: ids are Songkick's", first?.id == "sk:111")
+        let london = ConcertRanking.groups(parsed.filter { $0.localDate >= MusicBrainzEvents.day(today) }, near: Self.london)
+        check("songkick: ranked from London like the other sources", london.first?.concerts.first?.id == "sk:111")
+        // The same show from MusicBrainz and Songkick is one concert.
+        var fromMusicBrainz = show("mb:9", "Wolf Alice", wembley, "2027-02-11")
+        fromMusicBrainz.source = "musicbrainz"
+        check("songkick: merged with the same show from MusicBrainz", ConcertRanking.merge([fromMusicBrainz] + parsed).count == 3)
+        check("songkick: artist pages come from MusicBrainz links", Songkick.artistPage("https://www.songkick.com/artists/197928")?.absoluteString == "https://www.songkick.com/artists/197928/calendar"
+              && Songkick.artistPage("https://www.songkick.com/search?query=x") == nil)
+        check("songkick: a challenge page is a refusal", Songkick.challenged("<title>Just a moment...</title>") && !Songkick.challenged(page))
     }
 
     // MARK: Live
@@ -294,12 +326,29 @@ enum ConcertTest {
             store.location = london
             store.useMusicBrainz = true
             let started = Date()
+            var firstShown: Double?
+            let watcher = Task { @MainActor in
+                while !Task.isCancelled {
+                    if firstShown == nil, !store.concerts.isEmpty { firstShown = Date().timeIntervalSince(started) }
+                    try? await Task.sleep(for: .milliseconds(100))
+                }
+            }
             await store.refresh(artists: names.map { ConcertArtist(name: $0) }, force: true)
+            watcher.cancel()
             let seconds = Date().timeIntervalSince(started)
             let near = ConcertRanking.located(store.concerts, near: london)
             for concert in near.prefix(6) { print("   \(concert.localDate) \(concert.headline) at \(concert.venue.name), \(concert.venue.place)") }
-            print("   \(store.concerts.count) concerts worldwide, \(near.count) in the UK, \(String(format: "%.0f", seconds)) s\(store.problem.map { ", problem: \($0)" } ?? "")")
-            check("store: 30 artists checked in under a minute", seconds < 60, String(format: "%.0f s", seconds))
+            let bySource = Dictionary(grouping: store.concerts, by: \.source).mapValues(\.count)
+            print("   \(store.concerts.count) concerts worldwide (\(bySource.sorted { $0.key < $1.key }.map { "\($0.key) \($0.value)" }.joined(separator: ", "))), \(near.count) in the UK, first shown at \(firstShown.map { String(format: "%.1f", $0) } ?? "-") s, all checked in \(String(format: "%.0f", seconds)) s\(store.problem.map { ", problem: \($0)" } ?? "")")
+            check("store: the first concerts show within 15 s of a cold start", (firstShown ?? .infinity) < 15, firstShown.map { String(format: "%.1f s", $0) } ?? "none")
+            check("store: 30 artists fully checked in under 2 minutes cold", seconds < 120, String(format: "%.0f s", seconds))
+            check("store: the list is saved for next time", !(ResultsCache.load(for: london) ?? []).isEmpty)
+            // Warm: ids, Songkick links and calendars are cached, so a second check is quick.
+            let again = Date()
+            await store.refresh(artists: names.map { ConcertArtist(name: $0) }, force: true)
+            let warm = Date().timeIntervalSince(again)
+            print(String(format: "   warm refresh: %.1f s, %d concerts", warm, store.concerts.count))
+            check("store: a warm refresh is under half the v2.0.1 time (28 s)", warm < 14, String(format: "%.1f s", warm))
             let slayr = near.first { $0.artists.contains("slayr") }
             check("store: slayr's London show is found", slayr != nil)
             if let slayr {
@@ -309,6 +358,25 @@ enum ConcertTest {
             }
             store.location = saved.0
             store.useMusicBrainz = saved.1
+        }
+
+        print("live: Songkick coverage (the owner's artists)")
+        if Songkick.blockedUntil != nil {
+            print("   Songkick is paused after a refusal; skipped")
+            skipped += 1
+        } else {
+            for name in ["slayr", "Creepy Nuts", "Kid Cudi", "Coldplay", "Fontaines D.C."] {
+                guard let id = try? await MusicBrainzEvents.artistId(for: name) else { print("   \(name): no MusicBrainz id"); continue }
+                let mb = (try? await MusicBrainzEvents.events(artistId: id, artist: name)) ?? []
+                let page = await ConcertStore.shared.songkickPage(musicBrainzId: id)
+                var sk: [Concert] = []
+                var note = ""
+                if let page {
+                    do { sk = try await Songkick.events(calendar: page, artist: name) } catch { note = " (\(error.localizedDescription))" }
+                }
+                print("   \(name): MusicBrainz \(mb.count), Songkick \(page == nil ? "no link" : "\(sk.count)")\(note)\(sk.first.map { ", first \($0.localDate) \($0.venue.name), \($0.venue.place)" } ?? "")")
+            }
+            check("songkick: not refused while checking", Songkick.blockedUntil == nil)
         }
 
         print("live: Ticketmaster")

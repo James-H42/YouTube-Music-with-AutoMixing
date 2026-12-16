@@ -9,8 +9,10 @@ struct SongMenu: View {
     var body: some View {
         Button("Play Next", systemImage: "text.line.first.and.arrowtriangle.forward") { model.player.playNext([song]) }
         Button("Add to Queue", systemImage: "text.line.last.and.arrowtriangle.forward") { model.player.enqueue([song]) }
-        Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") { model.player.playRadio(for: song) }
-        AddToSharedQueueButton { [song] }
+        if !song.isLocal {
+            Button("Start Radio", systemImage: "dot.radiowaves.left.and.right") { model.player.playRadio(for: song) }
+            AddToSharedQueueButton { [song] }
+        }
         Divider()
         Button(model.library.isLiked(song.id) ? "Remove from Liked Songs" : "Add to Liked Songs",
                systemImage: model.library.isLiked(song.id) ? "heart.slash" : "heart") {
@@ -21,9 +23,15 @@ struct SongMenu: View {
                 let playlist = model.library.createPlaylist(name: song.title, songs: [song])
                 model.sidebar = .localPlaylist(playlist.id)
             }
+            Button("Choose Playlist…", systemImage: "magnifyingglass") { model.addingToPlaylist = [song] }
             if !model.library.playlists.isEmpty { Divider() }
-            ForEach(model.library.playlists) { playlist in
-                Button(playlist.name) { model.library.add([song], toPlaylist: playlist.id) }
+            // Playlists that already hold the song come first, ticked.
+            ForEach(PlaylistPicker.ordered(model.library.playlists, for: [song])) { playlist in
+                if playlist.songIds.contains(song.id) {
+                    Button(playlist.name, systemImage: "checkmark") { model.library.add([song], toPlaylist: playlist.id) }
+                } else {
+                    Button(playlist.name) { model.library.add([song], toPlaylist: playlist.id) }
+                }
             }
         }
         if let localPlaylistId {
@@ -32,7 +40,11 @@ struct SongMenu: View {
             }
         }
         Divider()
-        if model.media.state(for: song.id) == .none {
+        if song.isLocal {
+            Button("Show in Finder", systemImage: "folder") {
+                if let url = LocalLibrary.shared.fileURL(song.id) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
+            }
+        } else if model.media.state(for: song.id) == .none {
             Button("Download", systemImage: "arrow.down.circle") { model.download([song]) }
         } else {
             Button("Remove Download", systemImage: "trash") { model.media.removeDownload(song.id) }
@@ -46,10 +58,10 @@ struct SongMenu: View {
                 model.openArtist(artist)
             }
         }
-        Button("Copy Link", systemImage: "link") {
+        if !song.isLocal { Button("Copy Link", systemImage: "link") {
             NSPasteboard.general.clearContents()
             NSPasteboard.general.setString("https://music.youtube.com/watch?v=\(song.id)", forType: .string)
-        }
+        } }
         if !song.artists.isEmpty {
             Divider()
             HideArtistButtons(artists: song.artists)
@@ -125,6 +137,7 @@ struct SongRow: View {
     let onPlay: () -> Void
 
     @Environment(AppModel.self) private var model
+    @Environment(\.streamedFallback) private var streamedFallback
     @ViewState private var hovering = false
 
     private var isCurrent: Bool { model.player.currentSong?.isSameTrack(as: song) ?? false }
@@ -146,6 +159,19 @@ struct SongRow: View {
                             .font(.caption)
                             .foregroundStyle(.tertiary)
                             .accessibilityLabel("Explicit")
+                    }
+                    if song.isLocal {
+                        Image(systemName: "internaldrive")
+                            .font(.caption)
+                            .foregroundStyle(.tertiary)
+                            .help("A file on this Mac")
+                            .accessibilityLabel("Local file")
+                    } else if streamedFallback.contains(song.id) {
+                        Label("Streamed", systemImage: "cloud")
+                            .labelStyle(.titleAndIcon)
+                            .font(.caption)
+                            .foregroundStyle(.secondary)
+                            .help("This track isn't in the chosen local version, so it plays from YouTube Music.")
                     }
                 }
                 ArtistLinks(artists: song.artists)
@@ -260,5 +286,18 @@ struct SongList: View {
                 }
             }
         }
+    }
+}
+
+
+private struct StreamedFallbackKey: EnvironmentKey {
+    static let defaultValue: Set<String> = []
+}
+
+extension EnvironmentValues {
+    /// Songs on an album page that the chosen local version doesn't have (they play streamed).
+    var streamedFallback: Set<String> {
+        get { self[StreamedFallbackKey.self] }
+        set { self[StreamedFallbackKey.self] = newValue }
     }
 }

@@ -37,6 +37,12 @@ final class ConcertStore {
     var useMusicBrainz: Bool {
         didSet { UserDefaults.standard.set(useMusicBrainz, forKey: "concertsMusicBrainz") }
     }
+    /// Songkick's public artist calendars (found through MusicBrainz's links to them).
+    var useSongkick: Bool {
+        didSet { UserDefaults.standard.set(useSongkick, forKey: "concertsSongkick") }
+    }
+    /// At most this many artists' Songkick calendars are read, most played first.
+    static let songkickArtists = 150
     /// Whether a Ticketmaster key is saved (checked again after Settings changes it).
     private(set) var hasKey = Ticketmaster.apiKey != nil
 
@@ -51,6 +57,7 @@ final class ConcertStore {
     /// What each source has found so far in this refresh, shown as it arrives.
     @ObservationIgnored private var foundTicketmaster: [Concert] = []
     @ObservationIgnored private var foundMusicBrainz: [Concert] = []
+    @ObservationIgnored private var foundSongkick: [Concert] = []
     /// The listener's artists by name key, for their pictures and YouTube Music pages.
     @ObservationIgnored private var known: [String: ConcertArtist] = [:]
     /// Artists whose picture has been looked for, so each is looked for once a session.
@@ -62,6 +69,7 @@ final class ConcertStore {
         location = UserDefaults.standard.data(forKey: "concertLocation").flatMap { try? JSONDecoder().decode(ConcertLocation.self, from: $0) }
         order = ConcertRanking.Order(rawValue: UserDefaults.standard.string(forKey: "concertOrder") ?? "") ?? .soonest
         useMusicBrainz = UserDefaults.standard.object(forKey: "concertsMusicBrainz") as? Bool ?? true
+        useSongkick = UserDefaults.standard.object(forKey: "concertsSongkick") as? Bool ?? true
     }
 
     func setKey(_ key: String?) {
@@ -71,7 +79,9 @@ final class ConcertStore {
         artistTours = [:]
     }
 
-    /// The listener's artists: everyone they follow, then those they play most.
+    /// The listener's artists, most played first, so the artists they care about most are
+    /// checked (and shown) first: followed artists by their plays, then followed artists not
+    /// played lately, then up to 60 more of those played most.
     static func artists(followed: [ArtistItem], history: [Song], playCounts: [String: Int]) -> [ConcertArtist] {
         var seen = Set<String>()
         var result: [ConcertArtist] = []
@@ -80,7 +90,6 @@ final class ConcertStore {
             guard !artist.key.isEmpty, seen.insert(artist.key).inserted else { return }
             result.append(artist)
         }
-        for artist in followed { add(artist.title, artist.id.hasPrefix("UC") ? artist.id : nil, artist.thumbnail) }
         var plays: [String: (artist: ArtistRef, count: Int)] = [:]
         for song in history {
             for artist in song.artists.prefix(2) where artist.id != nil {
@@ -88,6 +97,11 @@ final class ConcertStore {
                 plays[key, default: (artist, 0)].count += max(playCounts[song.id] ?? 1, 1)
             }
         }
+        let ranked = followed.enumerated().sorted { a, b in
+            let pa = plays[ArtistName.key(a.element.title)]?.count ?? 0, pb = plays[ArtistName.key(b.element.title)]?.count ?? 0
+            return pa != pb ? pa > pb : a.offset < b.offset
+        }
+        for (_, artist) in ranked { add(artist.title, artist.id.hasPrefix("UC") ? artist.id : nil, artist.thumbnail) }
         for entry in plays.values.sorted(by: { $0.count > $1.count }).prefix(60) { add(entry.artist.name, entry.artist.id) }
         return result
     }
@@ -187,13 +201,19 @@ final class ConcertStore {
         loading = true
         problem = nil
         defer { loading = false; progress = nil }
-        if loadedFor?.hasPrefix(location.countryCode + "|") != true { concerts = [] }
+        if loadedFor?.hasPrefix(location.countryCode + "|") != true {
+            // The last list for this place shows at once while it is checked again.
+            concerts = ResultsCache.load(for: location) ?? []
+            if !concerts.isEmpty { loadedAt = ResultsCache.savedAt }
+        }
 
         let tmArtists = hasKey ? Array(artists.prefix(Self.ticketmasterArtists)) : []
-        let mbArtists = useMusicBrainz ? Array(artists.prefix(Self.musicBrainzArtists)) : []
-        progress = (0, tmArtists.count + mbArtists.count)
+        let mbArtists = useMusicBrainz || useSongkick ? Array(artists.prefix(Self.musicBrainzArtists)) : []
+        progress = (0, tmArtists.count + mbArtists.count + (useSongkick ? min(artists.count, Self.songkickArtists) : 0))
         foundTicketmaster = []
         foundMusicBrainz = []
+        foundSongkick = []
+        replacing = true
 
         async let fromTicketmaster = ticketmasterSearch(tmArtists, countryCode: location.countryCode)
         async let fromMusicBrainz = musicBrainzSearch(mbArtists)
@@ -203,15 +223,26 @@ final class ConcertStore {
         problem = problems.first
         loadedAt = Date()
         loadedFor = problems.isEmpty ? signature : nil
+        if problems.isEmpty || !concerts.isEmpty { ResultsCache.save(concerts, for: location) }
         await findPictures(for: ConcertRanking.located(concerts, near: location), apple: applePictures)
     }
+
+    /// The Songkick calendar MusicBrainz links this artist to (checks).
+    func songkickPage(musicBrainzId: String) async -> URL? { await ids.songkick(musicBrainzId: musicBrainzId) }
+
+    /// Set at the start of a refresh: the cached list stays up until a source finds something.
+    @ObservationIgnored private var replacing = false
 
     private func step(_ count: Int = 1) {
         if let progress { self.progress = (min(progress.done + count, progress.total), progress.total) }
     }
 
     private func showFound() {
-        concerts = ConcertRanking.merge(foundTicketmaster + foundMusicBrainz)
+        let found = foundTicketmaster + foundMusicBrainz + foundSongkick
+        // Until this refresh finds anything, the list from last time stays on screen.
+        if replacing, found.isEmpty { return }
+        replacing = false
+        concerts = ConcertRanking.merge(found)
     }
 
     /// Answers a problem to show, or nil.
@@ -231,8 +262,10 @@ final class ConcertStore {
         guard !artists.isEmpty else { return nil }
         let (found, failures) = await ids.musicBrainz(artists) { [weak self] count in self?.step(count) }
         var missed = failures
-        let size = MusicBrainzEvents.artistsPerRequest
-        for start in stride(from: 0, to: found.count, by: size) {
+        // Songkick's calendars are read alongside, through MusicBrainz's links to them.
+        async let songkickProblem = songkickSearch(Array(found.prefix(Self.songkickArtists)), skipped: min(artists.count, Self.songkickArtists) - min(found.count, Self.songkickArtists))
+        let size = useMusicBrainz ? MusicBrainzEvents.artistsPerRequest : Int.max
+        for start in stride(from: 0, to: useMusicBrainz ? found.count : 0, by: size) {
             if Task.isCancelled { break }
             let batch = found[start ..< min(start + size, found.count)]
             do {
@@ -242,7 +275,35 @@ final class ConcertStore {
                 missed += batch.count
             }
         }
-        return missed > 0 ? "MusicBrainz was busy, so \(missed) of \(artists.count) artists weren't checked. Refresh to try again." : nil
+        let songkick = await songkickProblem
+        if missed > 0 { return "MusicBrainz was busy, so \(missed) of \(artists.count) artists weren't checked. Refresh to try again." }
+        return songkick
+    }
+
+    /// Reads the Songkick calendar of each artist that MusicBrainz links to one, one page at a
+    /// time. Answers a problem to show, or nil.
+    private func songkickSearch(_ artists: [(id: String, name: String)], skipped: Int) async -> String? {
+        guard useSongkick else { return nil }
+        step(max(0, skipped))
+        for artist in artists {
+            if Task.isCancelled { break }
+            defer { step() }
+            guard let page = await ids.songkick(musicBrainzId: artist.id) else { continue }
+            do {
+                let found = try await Songkick.events(calendar: page, artist: artist.name)
+                if !found.isEmpty {
+                    foundSongkick += found
+                    showFound()
+                }
+            } catch let failure as Songkick.Failure {
+                // Refused: stop asking at once, for a day.
+                step(max(0, artists.count))
+                return failure.localizedDescription
+            } catch {
+                continue
+            }
+        }
+        return nil
     }
 
     private func ticketmasterConcerts(_ artists: [ConcertArtist], countryCode: String?) async throws -> [Concert] {
@@ -261,9 +322,11 @@ final class ConcertStore {
         if let cached = artistTours[artist.key], Date().timeIntervalSince(cached.date) < Self.freshFor { return cached.concerts }
         var found: [Concert] = []
         if hasKey, let tm = try? await ticketmasterConcerts([artist], countryCode: nil) { found += tm }
-        if useMusicBrainz {
+        if useMusicBrainz || useSongkick {
             let (known, _) = await self.ids.musicBrainz([artist]) { _ in }
-            if let id = known.first?.id, let mb = try? await MusicBrainzEvents.events(artistId: id, artist: artist.name) { found += mb }
+            if useMusicBrainz, let id = known.first?.id, let mb = try? await MusicBrainzEvents.events(artistId: id, artist: artist.name) { found += mb }
+            if useSongkick, let id = known.first?.id, let page = await ids.songkick(musicBrainzId: id),
+               let sk = try? await Songkick.events(calendar: page, artist: artist.name) { found += sk }
         }
         let tour = ConcertRanking.merge(found).filter { $0.status != .cancelled && $0.start >= Calendar.current.startOfDay(for: Date()) }.sorted { $0.start < $1.start }
         artistTours[artist.key] = (Date(), tour)
@@ -279,6 +342,26 @@ private final class ArtistIdCache {
         var ticketmasterChecked: Date?
         var musicBrainz: String?
         var musicBrainzChecked: Date?
+    }
+
+    /// Songkick calendar pages by MusicBrainz artist id ("" when MusicBrainz has no link).
+    private struct Link: Codable {
+        var page: String
+        var checked: Date
+    }
+    private static var linksFile: URL { AppPaths.root.appendingPathComponent("concert-songkick-links.json") }
+    private lazy var songkickLinks: [String: Link] = (try? Data(contentsOf: Self.linksFile)).flatMap { try? JSONDecoder().decode([String: Link].self, from: $0) } ?? [:]
+
+    /// The artist's Songkick calendar, from the link MusicBrainz keeps for them. Saved for two
+    /// weeks, including "no link".
+    func songkick(musicBrainzId id: String) async -> URL? {
+        if let link = songkickLinks[id], fresh(link.checked) { return link.page.isEmpty ? nil : URL(string: link.page) }
+        guard let artist = try? await MusicBrainzEvents.get("artist/\(id)", ["inc": "url-rels"]) else { return nil }
+        let urls = (artist["relations"] as? [[String: Any]] ?? []).compactMap { ($0["url"] as? [String: Any])?["resource"] as? String }
+        let page = urls.lazy.compactMap(Songkick.artistPage).first
+        songkickLinks[id] = Link(page: page?.absoluteString ?? "", checked: Date())
+        if let data = try? JSONEncoder().encode(songkickLinks) { try? data.write(to: Self.linksFile, options: .atomic) }
+        return page
     }
 
     private static let keep: TimeInterval = 14 * 86_400
@@ -344,5 +427,35 @@ private final class ArtistIdCache {
             progress(batch.count)
         }
         return (found, failures)
+    }
+}
+
+/// The last concert list per place, on disk, so Concerts opens with it at once and refreshes
+/// in the background. Kept for a week.
+enum ResultsCache {
+    private struct Saved: Codable {
+        var place: String
+        var date: Date
+        var concerts: [Concert]
+    }
+
+    private static var file: URL { AppPaths.root.appendingPathComponent("concert-results.json") }
+    private(set) static var savedAt: Date?
+
+    private static func key(_ location: ConcertLocation) -> String {
+        String(format: "%@|%.3f|%.3f", location.countryCode, location.latitude, location.longitude)
+    }
+
+    @MainActor static func load(for location: ConcertLocation) -> [Concert]? {
+        guard let data = try? Data(contentsOf: file), let saved = try? JSONDecoder().decode(Saved.self, from: data),
+              saved.place == key(location), Date().timeIntervalSince(saved.date) < 7 * 86_400 else { return nil }
+        let today = MusicBrainzEvents.day(Date())
+        savedAt = saved.date
+        return saved.concerts.filter { $0.localDate >= today }
+    }
+
+    @MainActor static func save(_ concerts: [Concert], for location: ConcertLocation) {
+        let saved = Saved(place: key(location), date: Date(), concerts: concerts)
+        if let data = try? JSONEncoder().encode(saved) { try? data.write(to: file, options: .atomic) }
     }
 }

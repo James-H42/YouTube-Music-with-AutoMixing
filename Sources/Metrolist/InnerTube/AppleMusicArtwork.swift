@@ -21,6 +21,9 @@ actor AppleMusicArtwork {
         var banner: URL?
         /// Wide (16:9) motion artwork when Apple has it, else the square one.
         var video: URL?
+        /// The artist's own logo (a transparent PNG), which Apple Music 27 shows in place of
+        /// the name on artist pages that have one.
+        var logo: URL?
     }
 
     struct AlbumArt: Codable, Equatable {
@@ -80,11 +83,12 @@ actor AppleMusicArtwork {
     // MARK: Public lookups
 
     func artist(named name: String, includeVideo: Bool) async -> ArtistArt? {
-        // "v2": entries from before banners were looked up are fetched again.
-        let key = "v2|\(Self.storefront)|\(Self.normalized(name))"
+        // "v3": names are matched with their word boundaries (before, "Don't Oliver!" and
+        // "Don Toliver" counted as one name, so neither was used), and logos are looked up.
+        let key = "v3|\(Self.storefront)|\(Self.normalized(name))"
         guard !Self.normalized(name).isEmpty else { return nil }
         func shown(_ art: ArtistArt?) -> ArtistArt? {
-            art.map { includeVideo ? $0 : ArtistArt(image: $0.image, banner: $0.banner, video: nil) }
+            art.map { includeVideo ? $0 : ArtistArt(image: $0.image, banner: $0.banner, video: nil, logo: $0.logo) }
         }
         if let hit = loadCache().artists[key], Date().timeIntervalSince(hit.date) < (hit.value == nil ? Self.missLifetime : Self.foundLifetime) {
             return shown(hit.value)
@@ -101,7 +105,8 @@ actor AppleMusicArtwork {
     func album(title: String, artist: String) async -> AlbumArt? {
         // "v2": compilations credited to Various Artists are found now; misses cached
         // before that are not trusted.
-        let key = "v2|\(Self.storefront)|\(Self.normalized(artist))|\(Self.normalized(Self.albumBase(title)))"
+        // "v3": other editions are tried too, so earlier misses are asked again.
+        let key = "v3|\(Self.storefront)|\(Self.normalized(artist))|\(Self.normalized(Self.albumBase(title)))"
         if let hit = loadCache().albums[key], Date().timeIntervalSince(hit.date) < (hit.value == nil ? Self.missLifetime : Self.foundLifetime) {
             return hit.value
         }
@@ -136,11 +141,20 @@ actor AppleMusicArtwork {
         let reply = await catalog("artists/\(id)", query: ["extend": "editorialArtwork,editorialVideo", "art[url]": "c,f"])
         guard case .found(let json) = reply else { return reply.isNothing ? .nothing : .failed }
         let attributes = json["data"][0]["attributes"]
+        if ProcessInfo.processInfo.environment["METROLIST_AMDUMP"] == "1" {
+            print("attributes:", (attributes.dictionary ?? [:]).keys.sorted())
+            print("editorialArtwork:", (attributes["editorialArtwork"].dictionary ?? [:]).keys.sorted())
+            print("editorialVideo:", (attributes["editorialVideo"].dictionary ?? [:]).keys.sorted())
+        }
         var art = ArtistArt()
         art.image = Self.image(attributes["artwork"], maxSide: 2400)
         art.banner = Self.banner(attributes["editorialArtwork"])
         let video = attributes["editorialVideo"]
         art.video = ["motionArtistWide16x9", "motionArtistFullscreen16x9", "motionArtistSquare1x1"].lazy.compactMap { Self.trusted(video[$0]["video"].string) }.first
+        // The logo keys Metrolist reads, in its order.
+        let editorial = attributes["editorialArtwork"]
+        art.logo = [editorial["musicContentColorLogoTrimmed"], editorial["musicContentColorLogo"], editorial["artistLogo"], attributes["artistLogo"]]
+            .lazy.compactMap { Self.logo($0) }.first
         return art.image == nil && art.banner == nil && art.video == nil ? .nothing : .found(art)
     }
 
@@ -151,6 +165,14 @@ actor AppleMusicArtwork {
         let scale = min(1, Double(maxSide) / max(width, height, 1))
         return trusted(template.replacingOccurrences(of: "{w}", with: "\(Int(width * scale))").replacingOccurrences(of: "{h}", with: "\(Int(height * scale))")
             .replacingOccurrences(of: "{c}", with: "bb").replacingOccurrences(of: "{f}", with: "jpg"))
+    }
+
+    /// A logo's address as a PNG (it has transparency), at most 1000 px wide.
+    static func logo(_ artwork: JSON) -> URL? {
+        guard let template = artwork["url"].string, let width = artwork["width"].int, let height = artwork["height"].int, width > 0, height > 0 else { return nil }
+        let targetWidth = min(width, 1000), targetHeight = max(1, height * targetWidth / width)
+        return trusted(template.replacingOccurrences(of: "{w}", with: "\(targetWidth)").replacingOccurrences(of: "{h}", with: "\(targetHeight)")
+            .replacingOccurrences(of: "{c}", with: "bb").replacingOccurrences(of: "{f}", with: "png"))
     }
 
     /// The wide picture Apple Music shows across the top of an artist page. Apple names it
@@ -177,14 +199,40 @@ actor AppleMusicArtwork {
         guard var components = URLComponents(string: "https://itunes.apple.com/search") else { return .nothing }
         components.queryItems = [
             URLQueryItem(name: "term", value: name), URLQueryItem(name: "entity", value: "musicArtist"),
-            URLQueryItem(name: "attribute", value: "artistTerm"), URLQueryItem(name: "limit", value: "50"),
+            URLQueryItem(name: "attribute", value: "artistTerm"), URLQueryItem(name: "limit", value: "200"),
             URLQueryItem(name: "country", value: Self.storefront),
         ]
         guard let url = components.url else { return .nothing }
         guard let data = await get(url) else { return .failed }
-        let wanted = Self.normalized(name)
-        let ids = Set(JSON(data: data)["results"].array.filter { Self.normalized($0["artistName"].string ?? "") == wanted }.compactMap { $0["artistId"].int })
-        return ids.count == 1 ? .found(String(ids.first!)) : .nothing
+        let results = JSON(data: data)["results"].array.compactMap { result -> (id: Int, name: String)? in
+            guard let id = result["artistId"].int, let name = result["artistName"].string else { return nil }
+            return (id, name)
+        }
+        return Self.pickArtist(named: name, from: results).map { .found(String($0)) } ?? .nothing
+    }
+
+    /// The one artist with this name among search results, or nil when there is none or the
+    /// name is shared. Names are compared with their word boundaries, as Metrolist does:
+    /// stripping spaces made "Don't Oliver!" the same as "Don Toliver". When several artists
+    /// still share the name, the one spelt exactly the same (letter case included) is taken if
+    /// it is the only one.
+    static func pickArtist(named name: String, from results: [(id: Int, name: String)]) -> Int? {
+        let wanted = artistKey(name)
+        guard !wanted.isEmpty else { return nil }
+        var seen = Set<Int>()
+        let matches = results.filter { artistKey($0.name) == wanted && seen.insert($0.id).inserted }
+        if matches.count == 1 { return matches[0].id }
+        let exact = matches.filter { $0.name.trimmingCharacters(in: .whitespaces) == name.trimmingCharacters(in: .whitespaces) }
+        return exact.count == 1 ? exact[0].id : nil
+    }
+
+    /// An artist's name for comparing: lower case without accents, "&" as "and", punctuation
+    /// dropped, words kept apart by single spaces.
+    static func artistKey(_ text: String) -> String {
+        let folded = text.lowercased().folding(options: .diacriticInsensitive, locale: nil).replacingOccurrences(of: "&", with: " and ")
+        let words = folded.map { $0.isLetter || $0.isNumber ? $0 : ($0.isWhitespace ? " " : Character("\u{1}")) }
+        return String(words).replacingOccurrences(of: "\u{1}", with: "")
+            .split(separator: " ").joined(separator: " ")
     }
 
     // MARK: Albums
@@ -193,14 +241,25 @@ actor AppleMusicArtwork {
         guard let candidates = await albumIds(title: title, artist: artist) else { return .failed }
         guard !candidates.isEmpty else { return .nothing }
         var failed = false
-        for id in candidates.prefix(5) {
+        var queue = Array(candidates.prefix(5))
+        var tried = Set<String>()
+        // The motion cover is often on one edition only: a store's search can list the clean
+        // edition of "Graduation" while the cover is on the explicit one. Apple links an
+        // album's editions as "other-versions", and those are tried after the candidates.
+        while !queue.isEmpty, tried.count < 9 {
+            let id = queue.removeFirst()
+            guard tried.insert(id).inserted else { continue }
             // The extensions Metrolist (and Apple's web player) ask for on an album page.
-            let reply = await catalog("albums/\(id)", query: ["extend": "editorialArtwork,editorialVideo,extendedAssetUrls,offers"])
+            let reply = await catalog("albums/\(id)", query: ["extend": "editorialArtwork,editorialVideo,extendedAssetUrls,offers", "views": "other-versions"])
             guard case .found(let json) = reply else { failed = failed || !reply.isNothing; continue }
-            let video = json["data"][0]["attributes"]["editorialVideo"]
+            let album = json["data"][0]
+            let video = album["attributes"]["editorialVideo"]
             let square = ["motionSquareVideo1x1", "motionDetailSquare"].lazy.compactMap { Self.trusted(video[$0]["video"].string) }.first
             let tall = ["motionTallVideo3x4", "motionDetailTall"].lazy.compactMap { Self.trusted(video[$0]["video"].string) }.first
             if square != nil || tall != nil { return .found(AlbumArt(video: square ?? tall, tallVideo: tall, appleId: id)) }
+            for other in album["views"]["other-versions"]["data"].array.prefix(4) {
+                if let otherId = other["id"].string, !tried.contains(otherId) { queue.append(otherId) }
+            }
         }
         return failed ? .failed : .nothing
     }

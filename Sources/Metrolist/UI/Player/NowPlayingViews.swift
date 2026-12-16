@@ -149,6 +149,8 @@ struct LyricsFooter: View {
                     }
                     .help("Show lyrics later")
                 }
+                KaraokeButton()
+                    .buttonStyle(.plain)
                 Menu {
                     Button("Search Lyrics…", systemImage: "magnifyingglass") { model.showLyricsSearch = true }
                     Button("Edit Lyrics and Timing…", systemImage: "pencil") { model.showLyricsEditor = true }
@@ -301,6 +303,7 @@ struct ExpandedPlayerView: View {
                                     .foregroundStyle(showLyrics ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
                             }
                             .help(showLyrics ? "Hide Lyrics" : "Show Lyrics")
+                            KaraokeButton(size: 15)
                             Button {
                                 withAnimation(.snappy) { showQueue.toggle() }
                             } label: {

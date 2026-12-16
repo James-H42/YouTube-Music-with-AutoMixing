@@ -10,11 +10,12 @@ struct SettingsView: View {
             Tab("Lyrics", systemImage: "quote.bubble") { LyricsSettings() }
             Tab("Devices", systemImage: "iphone.and.arrow.forward") { DevicesSettings() }
             Tab("Content", systemImage: "eye.slash") { ContentSettings() }
+            Tab("Local Music", systemImage: "internaldrive") { LocalMusicSettings() }
             Tab("Integrations", systemImage: "point.3.connected.trianglepath.dotted") { IntegrationsSettings() }
-            Tab("Storage", systemImage: "internaldrive") { StorageSettings() }
+            Tab("Storage", systemImage: "tray.full") { StorageSettings() }
             Tab("Account", systemImage: "person.crop.circle") { AccountSettings() }
         }
-        .frame(width: 520)
+        .frame(width: 700)
         .scenePadding()
     }
 }
@@ -27,6 +28,7 @@ struct GeneralSettings: View {
         Form {
             Toggle("Show player in the menu bar", isOn: $settings.showMenuBarPlayer)
             Toggle("Keep Mini Player on top of other windows", isOn: $settings.miniPlayerOnTop)
+            Toggle("Show What's New after updates", isOn: $settings.showWhatsNew)
             Text("Playback also appears in Control Center's Now Playing and responds to the media keys.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
@@ -34,7 +36,7 @@ struct GeneralSettings: View {
                 Toggle("Use Apple Music's artist pictures", isOn: $settings.appleArtistImages)
                 Toggle("Play animated artist pictures", isOn: $settings.animatedArtistArtwork)
                 Toggle("Play animated album covers", isOn: $settings.animatedAlbumCovers)
-                Text("Artist and album pages ask Apple Music (through its public web player and the iTunes Search API, without an Apple account) for the artist's picture and, where Apple has made them, moving artwork. Only the artist's name and the album's title are sent. Videos play silently and loop; with Reduce Motion on they don't play.")
+                Text("Artist and album pages ask Apple Music (through its public web player and the iTunes Search API, without an Apple account) for the artist's picture and, where Apple has made them, moving artwork. Only the artist's name and the album's title are sent. Animated album covers also play in the full-screen player (the player bar and Mini Player keep the still cover). Videos play silently and loop, and pause while the window is hidden or covered; with Reduce Motion or Low Power Mode on they don't play.")
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
@@ -63,7 +65,11 @@ struct PlaybackSettings: View {
             Toggle("Show romanised lyrics for non-Latin scripts", isOn: $settings.showRomanization)
             Toggle("Show only the romanised lyrics (hide the original script)", isOn: $settings.hideOriginalLyrics)
                 .disabled(!settings.showRomanization)
+            Toggle("Always show background vocals", isOn: $settings.alwaysShowBackgroundVocals)
+                .help("Off: background vocals appear under their line while they are sung, as in Apple Music.")
             Toggle("Autoplay similar songs when the queue ends", isOn: $settings.autoplay)
+            Toggle("Resume playback when Metrolist+ opens", isOn: $settings.resumeOnLaunch)
+            Toggle("Show song progress on the Dock icon", isOn: $settings.dockProgress)
             Section("AutoMix") {
                 Toggle("Mix between songs like a DJ", isOn: $settings.autoMix)
                 if settings.autoMix, settings.bitPerfect {
@@ -315,9 +321,16 @@ struct LyricsSettings: View {
 
 struct ContentSettings: View {
     @Bindable private var blocked = BlockedContent.shared
+    @Environment(AppModel.self) private var model
 
     var body: some View {
+        @Bindable var settings = model.settings
         Form {
+            Section("AI-generated songs") {
+                Toggle("Skip songs YouTube Music labels as AI-generated", isOn: $settings.hideAIMusic)
+                Text("YouTube Music marks some songs as made with AI. With this on, they are skipped in albums, playlists, radio and Autoplay; a song you play on its own still plays. Each song is checked once, with a small request to YouTube Music, and the answer is kept on this Mac.")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
             Section("AI-generated artists") {
                 Toggle("Block AI-generated artists", isOn: $blocked.blockAIArtists)
                 if blocked.blockAIArtists {
@@ -362,7 +375,15 @@ struct ConcertSettings: View {
             Toggle(isOn: $store.useMusicBrainz) {
                 Text("Also use MusicBrainz").info("MusicBrainz is an open music encyclopaedia kept by volunteers. It needs no key and covers every country, Japan included, but many concerts are missing from it. It is asked about your 40 most listened-to artists, one request a second.")
             }
-            Text("Concerts are looked for near a place you type on the Concerts page; your Mac's location is never read. Only the country is sent to Ticketmaster, and only artist names to MusicBrainz.")
+            Toggle(isOn: $store.useSongkick) {
+                Text("Also use Songkick").info("Reads the public concert calendars Songkick publishes for your artists, found through MusicBrainz's links to them. One page at a time, at most one every 2 seconds, and each artist is checked at most once a day. If Songkick ever refuses a request, it is left alone for a day.")
+            }
+            if let until = Songkick.blockedUntil {
+                Text("Songkick refused a request, so it is paused until \(until.formatted(date: .omitted, time: .shortened)).")
+                    .font(.callout)
+                    .foregroundStyle(.secondary)
+            }
+            Text("Concerts are looked for near a place you type on the Concerts page; your Mac's location is never read. Only the country is sent to Ticketmaster, only artist names to MusicBrainz, and Songkick only sees which artist pages are opened.")
                 .font(.callout)
                 .foregroundStyle(.secondary)
         }
@@ -504,6 +525,7 @@ struct StorageSettings: View {
                     .font(.callout)
                     .foregroundStyle(.secondary)
             }
+            ScheduledBackupSettings()
         }
         .formStyle(.grouped)
         .onChange(of: settings.maxCacheGB) { model.media.evictIfNeeded() }

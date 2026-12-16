@@ -38,3 +38,5 @@ Models/HTDemucs*.mlpackage/
 Tools/ml/.venv*/
 Tools/ml/data/
 Tools/ml/__pycache__/
+docs/marketing/bezel/
+docs/marketing/html/

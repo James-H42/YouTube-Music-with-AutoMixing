@@ -55,6 +55,18 @@ final class AppSettings {
     var animatedAlbumCovers: Bool { didSet { defaults.set(animatedAlbumCovers, forKey: "animatedAlbumCovers") } }
     /// Shows romanised lyrics in place of the original script, rather than under it.
     var hideOriginalLyrics: Bool { didSet { defaults.set(hideOriginalLyrics, forKey: "hideOriginalLyrics") } }
+    /// Album pages open on the best local version when there is one.
+    var preferLocalFiles: Bool { didSet { defaults.set(preferLocalFiles, forKey: "preferLocalFiles") } }
+    /// The What's New sheet after an update (on by default, so people learn they can turn it off).
+    var showWhatsNew: Bool { didSet { defaults.set(showWhatsNew, forKey: "showWhatsNew") } }
+    /// Starts playing the restored queue when the app opens.
+    var resumeOnLaunch: Bool { didSet { defaults.set(resumeOnLaunch, forKey: "resumeOnLaunch") } }
+    /// Leaves out songs YouTube Music labels as AI-generated.
+    var hideAIMusic: Bool { didSet { defaults.set(hideAIMusic, forKey: "hideAIMusic") } }
+    /// Shows the playing song's progress on the Dock icon.
+    var dockProgress: Bool { didSet { defaults.set(dockProgress, forKey: "dockProgress"); DockProgress.shared.refresh() } }
+    /// Background vocals stay on screen; otherwise they appear while they are sung, as in Apple Music.
+    var alwaysShowBackgroundVocals: Bool { didSet { defaults.set(alwaysShowBackgroundVocals, forKey: "alwaysShowBackgroundVocals") } }
     /// Shows the playing song as a Discord activity, through the Discord app on this Mac.
     var discordPresence: Bool { didSet { defaults.set(discordPresence, forKey: "discordPresence"); DiscordPresence.shared.setEnabled(discordPresence) } }
 
@@ -82,7 +94,7 @@ final class AppSettings {
             "normalizeVolume": true,
             "autoplay": true,
             "maxCacheGB": 2.0,
-            "showMenuBarPlayer": true,
+            "showMenuBarPlayer": false,
             "miniPlayerOnTop": true,
             "volume": 1.0,
             "showRomanization": true,
@@ -101,6 +113,12 @@ final class AppSettings {
         normalizationLevel = NormalizationLevel(rawValue: defaults.string(forKey: "normalizationLevel") ?? "") ?? .normal
         normalizationBoost = defaults.bool(forKey: "normalizationBoost")
         maxCacheGB = defaults.double(forKey: "maxCacheGB")
+        // Version 3.0 hides the menu bar player by default: the song is already in macOS's own
+        // Now Playing. Installs from before 3.0 are switched off once; the setting stays.
+        if defaults.integer(forKey: "settingsVersion") < 3 {
+            defaults.set(false, forKey: "showMenuBarPlayer")
+            defaults.set(3, forKey: "settingsVersion")
+        }
         showMenuBarPlayer = defaults.bool(forKey: "showMenuBarPlayer")
         miniPlayerOnTop = defaults.bool(forKey: "miniPlayerOnTop")
         fullScreenLyrics = defaults.bool(forKey: "fullScreenLyrics")
@@ -120,6 +138,12 @@ final class AppSettings {
         animatedArtistArtwork = defaults.bool(forKey: "animatedArtistArtwork")
         animatedAlbumCovers = defaults.bool(forKey: "animatedAlbumCovers")
         hideOriginalLyrics = defaults.bool(forKey: "hideOriginalLyrics")
+        alwaysShowBackgroundVocals = defaults.bool(forKey: "alwaysShowBackgroundVocals")
+        resumeOnLaunch = defaults.bool(forKey: "resumeOnLaunch")
+        preferLocalFiles = defaults.object(forKey: "preferLocalFiles") as? Bool ?? true
+        showWhatsNew = defaults.object(forKey: "showWhatsNew") as? Bool ?? true
+        hideAIMusic = defaults.bool(forKey: "hideAIMusic")
+        dockProgress = defaults.bool(forKey: "dockProgress")
         discordPresence = defaults.bool(forKey: "discordPresence")
         bitPerfect = defaults.bool(forKey: "bitPerfect")
         exclusiveOutput = defaults.bool(forKey: "exclusiveOutput")

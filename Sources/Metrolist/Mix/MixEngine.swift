@@ -366,6 +366,16 @@ final class MixEngine: @unchecked Sendable {
         }
     }
 
+    /// Karaoke's vocals for the playing deck (no transition runs while karaoke is on).
+    func setKaraokeStemMix(_ mix: AudioEngine.StemMix?) {
+        activeDeck.setStemMix(mix)
+    }
+
+    /// Shorter queues on both decks while karaoke is on (see `AudioEngine.setLowLatency`).
+    func setLowLatency(_ on: Bool) {
+        decks.forEach { $0.setLowLatency(on) }
+    }
+
     private func clearStems() {
         stemJob += 1
         stemsInPlace = nil
@@ -409,6 +419,29 @@ final class MixEngine: @unchecked Sendable {
         source.setEventHandler { [weak self] in self?.tick() }
         source.resume()
         timer = source
+        timerCoarse = false
+    }
+
+    /// Whether the automation timer is on its slow cadence.
+    private var timerCoarse = false
+
+    /// A cued mix is watched every 250 ms while its mix point (and any speed approach before it)
+    /// is more than 3 s away, and every 10 ms from then on, so the 30 s wait wakes the CPU 120
+    /// times rather than 3,000. Transitions and glides always run at 10 ms.
+    private func paceTimer() {
+        guard let timer else { return }
+        var coarse = false
+        if transition == nil, settle == nil, let pending, isPlaying {
+            let plan = pending.plan
+            let rate = max(0.5, Double(activeDeck.rate))
+            let start = plan.outStart - (plan.approach.map { $0 > 0.5 ? $0 : 0 } ?? 0)
+            coarse = (start - activeDeck.currentTime) / rate > 3
+        }
+        guard coarse != timerCoarse else { return }
+        timerCoarse = coarse
+        timer.schedule(deadline: .now() + (coarse ? .milliseconds(250) : .milliseconds(10)),
+                       repeating: coarse ? .milliseconds(250) : .milliseconds(10),
+                       leeway: coarse ? .milliseconds(20) : .milliseconds(1))
     }
 
     private func stopTimerIfIdle() {
@@ -418,6 +451,7 @@ final class MixEngine: @unchecked Sendable {
     }
 
     private func tick() {
+        defer { paceTimer() }
         if transition == nil, let pending { watchForMixPoint(pending) }
         if let running = transition, running.pausedAt == nil { advance(running) }
         if let easing = settle, transition == nil {

@@ -6,6 +6,8 @@ struct HomeView: View {
     @ViewState private var continuation: String?
     @ViewState private var loadingMore = false
     @ViewState private var exhausted = false
+    /// Changes at midnight, so the Wrapped banner appears on 1 December without a relaunch.
+    @ViewState private var today = WrappedSchedule.now()
 
     var body: some View {
         AsyncContent(id: model.account.isSignedIn) {
@@ -13,6 +15,9 @@ struct HomeView: View {
         } content: { home in
             ScrollView {
                 LazyVStack(spacing: 0) {
+                if let year = WrappedSchedule.homeYear(now: today),
+                   ListeningLog.shared.year(year).plays.values.reduce(0, +) >= WrappedSchedule.minimumPlaysForHome { WrappedBanner(year: year) }
+                HomeConcertsShelf()
                 SectionsView(sections: home.sections + extra)
                     .padding(.vertical, 16)
                 if !exhausted, (extra.isEmpty ? home.continuation : continuation) != nil {
@@ -24,6 +29,9 @@ struct HomeView: View {
             }
         }
         .navigationTitle("Home")
+        .task {
+            for await _ in NotificationCenter.default.notifications(named: .NSCalendarDayChanged) { today = WrappedSchedule.now() }
+        }
     }
 
     private func loadMore(from token: String?) {
@@ -126,7 +134,8 @@ struct SearchView: View {
                         ContentUnavailableView.search(text: query)
                             .padding(.top, 80)
                     } else if filter == .all {
-                        SectionsView(sections: results.sections)
+                        let local = LocalLibrary.shared.search(query, limit: 6)
+                        SectionsView(sections: (local.isEmpty ? [] : [ItemSection(title: "On This Mac", items: local.map(YTItem.song), isList: true)]) + results.sections)
                             .padding(.vertical, 12)
                     } else {
                         LazyVStack(spacing: 0) {
@@ -172,11 +181,17 @@ struct AlbumView: View {
     @Environment(AppModel.self) private var model
     /// Apple Music's animated cover for this album, when that setting is on and one exists.
     @ViewState private var motion: URL?
+    /// "streamed" or a local version's id, when the album is also in Local Music.
+    @ViewState private var versionChoice = ""
 
     var body: some View {
         AsyncContent(id: browseId) {
             try await YTMusic.album(browseId)
         } content: { page in
+            let local = LocalLibrary.shared.release(forAlbum: browseId)
+            let version = local?.versions.first { $0.id == versionChoice }
+            let merged = local.flatMap { release in version.map { LocalAlbumMerge.merge(streamed: page.songs, version: $0, release: release) } }
+            let songs = merged?.songs ?? page.songs
             ScrollView {
                 VStack(alignment: .leading, spacing: 20) {
                     PageHeader(
@@ -189,10 +204,25 @@ struct AlbumView: View {
                         motion: model.settings.animatedAlbumCovers ? motion : nil,
                         details: songSummary(page.songs)
                     ) {
-                        CollectionActions(item: .album(page.album), songs: page.songs)
+                        CollectionActions(item: .album(page.album), songs: songs)
+                    }
+                    if let local {
+                        VStack(alignment: .leading, spacing: 4) {
+                            LocalVersionBar(release: local, streamed: true, choice: $versionChoice)
+                            if let merged, !merged.streamedFallback.isEmpty {
+                                Text("\(merged.streamedFallback.count) of \(songs.count) tracks aren't in this version and play from YouTube Music.")
+                                    .font(.callout).foregroundStyle(.secondary)
+                            }
+                        }
+                        .padding(.horizontal, 24)
+                        .onAppear {
+                            if versionChoice.isEmpty { versionChoice = LocalVersionBar.defaultChoice(local, albumKey: browseId, preferLocal: model.settings.preferLocalFiles) }
+                        }
+                        .onChange(of: versionChoice) { LocalLibrary.shared.choose(versionChoice, for: browseId) }
                     }
                     // No filter field here: albums, EPs and singles are short. Playlists have one.
-                    SongList(songs: page.songs, numbered: true, showArtwork: false, showAlbum: false)
+                    SongList(songs: songs, numbered: true, showArtwork: false, showAlbum: false)
+                        .environment(\.streamedFallback, merged?.streamedFallback ?? [])
                         .padding(.horizontal, 14)
                     if let description = page.description, !description.isEmpty {
                         Text(description)
@@ -375,6 +405,7 @@ struct ArtistView: View {
                     }
                     ArtistConcertsSection(artist: ConcertArtist(name: page.artist.title, channelId: browseId.hasPrefix("UC") ? browseId : nil, thumbnail: page.artist.thumbnail))
                     SectionsView(sections: page.sections)
+                    ArtistLocalMusicSection(artistName: page.artist.title)
                 }
                 .padding(.bottom, 16)
             }
@@ -394,6 +425,7 @@ struct ArtistHero: View {
     @Environment(AppModel.self) private var model
     @ViewState private var apple: AppleMusicArtwork.ArtistArt?
     @ViewState private var videoReady = false
+    @ViewState private var logoImage: NSImage?
 
     private var settings: AppSettings { model.settings }
 
@@ -438,13 +470,23 @@ struct ArtistHero: View {
                     .buttonStyle(.plain)
                     .help("Play")
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(page.artist.title)
-                            .font(.system(size: min(56, max(30, geometry.size.width / 18)), weight: .heavy))
+                        let titleSize = min(56, max(30, geometry.size.width / 18))
+                        let name = Text(page.artist.title)
+                            .font(.system(size: titleSize, weight: .heavy))
                             .foregroundStyle(.white)
                             .lineLimit(2)
                             .minimumScaleFactor(0.6)
                             .shadow(color: .black.opacity(0.35), radius: 10, y: 2)
                             .textSelection(.enabled)
+                        // Apple Music 27 shows the artist's logo in place of the name, when there is one.
+                        if let logoImage {
+                            Image(nsImage: logoImage).resizable().scaledToFit()
+                                .frame(maxWidth: min(420, geometry.size.width * 0.45), maxHeight: titleSize * 1.6, alignment: .leading)
+                                .shadow(color: .black.opacity(0.35), radius: 10, y: 2)
+                                .accessibilityLabel(page.artist.title)
+                        } else {
+                            name
+                        }
                         if let subscribers = page.artist.subtitle {
                             Text("\(subscribers) subscribers")
                                 .font(.callout.weight(.medium))
@@ -464,8 +506,10 @@ struct ArtistHero: View {
         .environment(\.colorScheme, .dark)
         .task(id: "\(page.artist.title)|\(settings.appleArtistImages)|\(settings.animatedArtistArtwork)") {
             videoReady = false
+            logoImage = nil
             guard settings.appleArtistImages || settings.animatedArtistArtwork else { apple = nil; return }
             apple = await AppleMusicArtwork.shared.artist(named: page.artist.title, includeVideo: settings.animatedArtistArtwork)
+            if let logo = apple?.logo { logoImage = await ImageLoader.shared.image(for: logo.absoluteString) }
         }
     }
 

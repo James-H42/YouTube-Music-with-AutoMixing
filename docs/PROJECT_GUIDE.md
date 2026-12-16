@@ -108,6 +108,7 @@ All are flags to the built binary (`.build/debug/Metrolist <flag>`). Most print 
 | General | `--featuretest` (offline, needs a test home), `--probe [query]`, `--snapshot dir` (options: `--sound`, `--storage`, `--videocontrols`, `--nov19screens`) |
 | AutoMix | `--mixplan A B` (add `--samples` to look up sample links, `--debug` for detail), `--mixtest A B`, `--mixplay`, `--analyze id`, `--playnexttest`, `--videomixtest` |
 | AutoMix measurement (use `swift build -c release`) | `--mixaudit groups.csv` / `--approved` / `--pairs-file f` (with `--lookup`, `--standout x`, `--no-gate`, `--ramp 0`, `--stems`, `--features out.tsv [--augment 1.25:0,…]`), `--analysisaudit labelsDir`, `--beatmodeltest refDir`, `--dumppcm dir`; `Tools/run_audits.sh BINARY HOME OUT` runs them all |
+| 3.0 | `--localtest [--offline]` (Local Music with generated files: tags, formats, versions, matching, merge, playback, files unchanged), `--karaoketest [videoId]` (segments, joins, vocal residue, gain law; a cached song in the test home), `--ailabel query`, `--seeall artist`, `--lyricsprobe id "Title" "Artist" seconds`; window captures `METROLIST_WINDOWTEST_SHEET=welcome\|whatsNew`, `METROLIST_WINDOWTEST_ROUTES="localtitle:Graduation artistof:Kanye_West wrapped:2026"` |
 | Queue (live) | `--radiotest [--no-order]`: Start Radio with Autoplay on and off, Play Next and Add to Queue order, a radio replaced while loading, Autoplay's order after a Play Next song (release build, about 5 min), settings kept apart |
 | Stems | `--vocalresidue FILE [START…]` (vocal left after the deck's subtraction, measured by separating again), `--stemtest FILE START DIR` (Core ML against PyTorch with `Tools/ml/check_stems.py`, alignment with playback, removal through the deck's own code), `--mixtest A B --stems --lead 25` (a real transition with stems; `--ahead` separates first, as the player does; a short `--lead` without it exercises late stems; use the release build, because the debug build separates too slowly for stems to arrive within the overlap). Set `METROLIST_MODELS=<repo>/Models` when the binary is built outside the repository |
 | Video | `--videoplayertest [query]` (live, end to end), `--videosynctest [query]`, `--videotest query` (`METROLIST_VIDEOQUALITY=2160`), `--videotypes query`, `--typeprobe id…`, `--typerefreshtest` |
@@ -378,13 +379,76 @@ why it works the way it does:
   - `Components/SongViews.swift`: `SongList`, where row clicks are not "chosen" except with
     `playsVideos`.
 
+## Status (2026-12-16, v3.0 built, uncommitted on local branch `v3`)
+
+Version 3.0 was built overnight on 2026-12-15/16 on local branch `v3` (from `dev` at
+`d596911`). Nothing is committed or pushed. The plan is in the session's plan file and the step
+log in `docs/V3_PROGRESS.md` (git-ignored). What 3.0 adds:
+- Fixes: menu bar player off by default (settings migration 3); the player bar's title keeps a
+  readable width; animated artist matching keeps word boundaries ("Don Toliver"); the animated
+  album cover plays only in the full-screen player and pauses when hidden or in Low Power Mode.
+- Upstream Metrolist fixes (see `docs/UPSTREAM_REVIEW_v3.md`).
+- Power: MixEngine's timer runs at 250 ms until 3 s before the mix point; the player's clock
+  has tolerance and publishes less while no window is on screen.
+- Concerts: results cached per place for a week and shown at once; Songkick's public calendar
+  pages (JSON-LD, one request every 2 s, stops for a day at the first refusal) next to MusicBrainz.
+- Lyrics: Apple Music style lines (`UI/Player/LyricsView.swift`), all sources asked at once with
+  early answers shown, Limusic and LRCLIB Lyricsfile word timing, songwriter credits,
+  "Always show background vocals". Lyric translation (Kilo AI) was removed at the owner's request.
+- Library: Recently Played and Most Played sorts, Liked and Downloaded filters, a playlist picker
+  with search, resume on launch, skipping songs YouTube Music labels as AI-generated
+  (`InnerTube/AIMusicLabel.swift`), Wrapped (see "Wrapped" below),
+  scheduled backups (`Backup/ScheduledBackup.swift`), Dock progress.
+- Wrapped, in three parts so each kind of change touches one place:
+  - When: `WrappedSchedule` in `Library/Wrapped.swift`. A year's Wrapped opens at midnight on
+    1 December (`opensOn`), Home shows its banner in December and January (`homeMonths`, after
+    `minimumPlaysForHome` plays) and History offers the latest one all year. `firstYear = 2027`
+    keeps 2026's hidden. Years and days are Gregorian in the Mac's time zone, whatever calendar
+    the Mac uses. Home redraws at midnight, so the banner appears without a relaunch.
+    `METROLIST_WRAPPED_DATE=2027-12-01` makes the schedule (only) believe that date.
+  - What the page shows: `Wrapped.figureSpecs` and `Wrapped.rankingSpecs`, one line per figure or
+    list. `WrappedView` draws whatever they and the account produce, and has no per-figure code.
+  - The YouTube Music account: `Library/WrappedAccount.swift`. Each `WrappedAccountSource` names
+    its request and parses the response into songs, figures and lists. If YouTube Music changes
+    its history page, change `HistorySource.parse`; to read a new page (its own Recap, if apps can
+    get it), add a source to `WrappedAccount.sources`. A response a source doesn't understand
+    gives nothing, so it hides that part of Wrapped instead of breaking the page.
+  - The year's tally: `Library/ListeningLog.swift` (`listening-YYYY.json`, kept in backups).
+  - `--featuretest` checks every year from 2027 to 2060, other calendars, the tables and the
+    history parser on a saved and a changed response.
+- Local Music (`LocalLibrary/`): see the architecture notes in `LocalLibrary.swift`. The SQLite
+  index is `local-library.sqlite`; song ids are `local:<hash of path>`; release ids `LOCAL:<hash>`.
+- Welcome and What's New sheets (`UI/Onboarding.swift`), Help menu items, `AppIdentity.version`.
+- macOS 27: accent-tinted sidebar icons, the Apple artist logo in the artist hero, a Concerts Near
+  You shelf on Home.
+- Karaoke (`Mix/Karaoke.swift`, `UI/Player/KaraokeButton.swift`).
+
+Test homes share one settings suite (`app.metrolist.mac.automix.tests`), so a setting saved by
+one test run (Local Music folders, for one) is seen by the next. `--localtest` clears its folders. The suite now has
+`animatedAlbumCovers` and `animatedArtistArtwork` off, and the marketing stages turn them off too,
+because a moving cover crops the artwork.
+
+Marketing images (redone 2026-12-16): `docs/marketing/build.py` writes HTML pages to
+`docs/marketing/html/` and renders them with `render.swift` (a WebKit snapshot tool; compile it with
+`swiftc docs/marketing/render.swift -o /tmp/claude/mk-render`) into `docs/images/banner.jpg`,
+`social-preview-3.0.jpg` and the `card-*.jpg` files. Run it with the sandbox off:
+`MK_RENDER=/tmp/claude/mk-render python3 docs/marketing/build.py [names]`. Screenshots it uses are in
+`docs/marketing/shots/` and came from window tests in throwaway homes. The phone shot is the real
+Metrolist for Android 14.1.0 in an emulator, playing the same song by hand (not paired). The MacBook
+is Apple's MacBook Air M5 15-inch Silver bezel from Apple Design Resources, licensed for mock-ups
+only and not redistributable, so `docs/marketing/bezel/` is git-ignored. On a new machine, download
+the bezel again from developer.apple.com/design/resources and save
+`MacBook Air M5 15-inch Silver.png` there as `mba15-silver.png`. Figma was not used, so the pages
+stay reproducible from the repo. `docs/marketing/html/` is generated and git-ignored. A render sometimes snapshots before images load and comes out
+blank; render that name again.
+
 ## Status (2026-11-22, v2.0 released)
 
 The owner pushed `dev`, merged it into `main` and published v2.0 on GitHub with `Metrolist+.zip`.
 The repository's current address is `github.com/James-H42/YouTube-Music-with-AutoMixing`. The
 local `origin` still uses the old name, which GitHub redirects. Afternoon session, for v2.0.1:
 `README.md` has a download badge, a Download section and a working clone command, and
-`docs/images/social-preview.jpg` (1280 x 640) is for the repository settings.
+`docs/images/social-preview-3.0.jpg` (1280 x 640) is for the repository settings.
 `docs/RELEASE_NOTES_v2.0.md` (git-ignored) is a draft for the release page. The notes below are
 from before the release.
 
@@ -634,12 +698,46 @@ Design notes for earlier work are in the main checkout's `docs/` (git-ignored, n
 
 ## Open items
 
-Waiting on the owner:
-- On GitHub: upload `docs/images/social-preview.jpg`, set the Website field, pin the repository and
+Version 3.0, waiting on the owner (details in the final report of the 2026-12-16 session):
+- Review and commit branch `v3`; listen to karaoke and to AutoMix with the power change; look at
+  the lyrics restyle, Local Music pages, sheets and badges; try real local files (Atmos, RADWIMPS
+  Hi-Res and Atmos copies); look at the new icon (design B, chosen 2026-12-16: `Resources/AppIcon.icon`, compiled into the
+  checked-in `Resources/Assets.car` and `AppIcon.icns`; recompile with `actool` after changing it); check the README (its Screenshots
+  section now uses the device-framed `card-*.jpg` images), the redone marketing images and
+  `docs/REDDIT_POST_DRAFT.md`. The old plain screenshots and `social-preview.jpg` were deleted
+  on 2026-12-16 (the paper keeps its own copies in `docs/paper/figures/`).
+- Local album merge (`LocalAlbumMerge`): a local track that isn't on the streamed album (a
+  Japanese bonus track, say) is not added to the album page. Decide whether it should be.
+- New window-test hooks for marketing: `METROLIST_WINDOWTEST_STAGE` modes `cover` and `video` (no
+  lyrics panel, no captions), `_EQ="<AutoEq model>"` (equalizer window capture), `_LOCALFOLDER=path`,
+  and `_VERSIONMENU=1` (unused: the SwiftUI version picker isn't an `NSPopUpButton`). The `localtitle`
+  route prints the album's version labels.
+- Check on 1 December 2027: Wrapped turns on by itself and then every 1 December (window test
+  with `METROLIST_WRAPPED_DATE=2027-12-01` showed the page and the Home banner on 2026-12-16);
+  look at the "From YouTube Music" part with a signed-in account then.
+- Watch for: an intermittent HTTP 403 on video downloads (seen 3 times on 2026-12-16, then 3
+  passes in a row with unchanged code); karaoke readiness after a seek (about 4 s in the release
+  build; the debug build is far slower because the stem model's float conversion isn't
+  optimised); the window now widens to 920 pt when the lyrics panel opens in a small window.
+- Known small bug, not fixed: ⇧⌘M is bound to both Mute and Switch to Mini Player
+  (`App/MetrolistApp.swift`).
+- Window-test hooks added in 3.0: `METROLIST_WINDOWTEST_SETTINGS=1`, `_INSPECTOR=lyrics|queue`,
+  `_SIZE=WxH`, `_STAGE="videoId seconds lyrics|karaoke"`, `_REMOTE="id id"` (a simulated phone's
+  Device Connect commands into the player, captures `screen-remote-1…3.png`).
+- YOASOBI's アイドル single isn't linked to YouTube Music (its tags read "Yoasobi"; lyrics are found).
+- Not built in 3.0: AcoustID fingerprints (no `fpcalc` here to check a Chromaprint port against),
+  Apple Music linking of local albums by UPC/ISRC, spatial Dolby Atmos through AVPlayer (E-AC-3
+  plays through the deck, its bed folded to stereo), YouTube Music's own Recap in Wrapped (needs
+  a signed-in account to check), the lyrics artwork bleed and the larger sing-along lyrics layout
+  for karaoke, AutoMix loop/reverb/delay effects (proposal only).
+- Power: the full-screen player with lyrics still costs about 32 % CPU, almost all outside the
+  app's code (compositing).
+
+Waiting on the owner (from 2.0):
+- On GitHub: upload `docs/images/social-preview-3.0.jpg`, set the Website field, pin the repository and
   paste the v2.0 release notes.
 - Publishing v2.0.1: the v2.0 zip predates the names, affiliation text and request identifier above.
   `Scripts/make-dist.sh 2.0.1` was tested in a copy on 2026-11-22.
-- `Scripts/make-app.sh` still writes version 1.0.
 - A look at Settings › Playback with bit-perfect output and AutoMix both on: it should show
   AutoMix paused (the playback side was checked live on 2026-11-21).
 - In the real app: a music video in macOS full screen (no band at the top while the controls

@@ -9,6 +9,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSApp.activate()
         MainActor.assumeIsolated {
             DeviceConnect.shared.restoreIfEnabled()
+            DockProgress.shared.refresh()
+            ScheduledBackup.shared.start()
+            LocalLibrary.shared.start()
+            Task { @MainActor in
+                try? await Task.sleep(for: .seconds(20))
+                await LocalMatcher.matchPending()
+            }
             if WindowTest.isEnabled { WindowTest.run() }
             // Learns which saved videos are official music videos (see VideoTypeRefresh).
             Task { @MainActor in
@@ -42,7 +49,9 @@ struct MetrolistApp: App {
         Window("Metrolist+", id: "main") {
             RootView()
                 .environment(model)
-                .frame(minWidth: 700, minHeight: 480)
+                // With the lyrics or Up Next panel open the window needs room for the sidebar,
+                // the page (420) and the panel (280); macOS widens the window when it opens.
+                .frame(minWidth: model.showInspector ? 920 : 700, minHeight: 480)
         }
         .defaultSize(width: 1180, height: 760)
         .commands {
@@ -153,6 +162,11 @@ struct PlaybackCommands: Commands {
             Button("Full Screen Player") { model.showExpandedPlayer.toggle() }
                 .keyboardShortcut("f", modifiers: [.command, .shift])
             Divider()
+        }
+        CommandGroup(after: .help) {
+            Divider()
+            Button("Welcome to Metrolist+") { model.onboardingSheet = .welcome }
+            Button("What's New in Metrolist+") { model.onboardingSheet = .whatsNew }
         }
         CommandGroup(after: .windowArrangement) {
             Button("Equalizer") { openWindow(id: "equalizer") }

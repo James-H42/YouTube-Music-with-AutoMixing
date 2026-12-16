@@ -229,6 +229,13 @@ final class AudioEngine: @unchecked Sendable {
     /// transition's vocal, bass and drum hand-overs. Applied as buffers are read, before the
     /// stretcher, as `x - Σ (1 - gain) · stem`, so a gain of 1 leaves the samples untouched.
     private var stemMix: StemMix?
+    /// Karaoke: keep only 0.75 s of audio queued rather than 3 s, so turning the vocals down
+    /// (or back up) is heard within a second.
+    private var lowLatency = false
+
+    func setLowLatency(_ on: Bool) {
+        queue.async { self.lowLatency = on }
+    }
 
     struct StemMix {
         let videoId: String
@@ -339,6 +346,8 @@ final class AudioEngine: @unchecked Sendable {
     // MARK: - Public state
 
     var duration: Double { lock.withLock { knownDuration } }
+    /// The sample rate the deck runs at: the playing file's own (bit-perfect output follows it).
+    var deckSampleRate: Double { lock.withLock { sampleRate } }
 
     /// Position of the audio currently leaving the speakers, in seconds.
     var currentTime: Double {
@@ -626,7 +635,7 @@ final class AudioEngine: @unchecked Sendable {
         }
         guard reader != nil else { return }
 
-        let target = Int64(sampleRate * 3)
+        let target = Int64(sampleRate * (lowLatency ? 0.75 : 3))
         var starved = false
         var startsNextTrack = false
         while queuedFrames < target, !reachedEnd, !starved, let reader {

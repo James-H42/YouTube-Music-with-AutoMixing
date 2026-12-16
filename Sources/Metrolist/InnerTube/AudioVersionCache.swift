@@ -8,7 +8,11 @@ actor AudioVersionCache {
 
     /// Raised when the matching finds releases it used to miss, so earlier "none" answers
     /// are asked again. 2: album track lists and the artist's page (2026-11-21).
-    static let matcherVersion = 2
+    /// 3: an artist must be the video's artist, not merely start with it ("Ludwig" is not
+    /// "Ludwig Bern"), so every earlier answer is asked again (2026-12-16).
+    static let matcherVersion = 3
+    /// Answers from matchers before this one are dropped, songs included.
+    static let oldestTrusted = 3
 
     private struct Entry: Codable {
         var audio: Song?
@@ -29,6 +33,7 @@ actor AudioVersionCache {
         let now = Date()
         loaded = loaded.filter { entry in
             if entry.value.audio == nil, (entry.value.matcher ?? 1) < Self.matcherVersion { return false }
+            if (entry.value.matcher ?? 1) < Self.oldestTrusted { return false }
             return now.timeIntervalSince(entry.value.date) < (entry.value.audio == nil ? 3 : 30) * 86_400
         }
         entries = loaded
