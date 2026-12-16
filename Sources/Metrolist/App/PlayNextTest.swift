@@ -83,7 +83,7 @@ enum PlayNextTest {
         player.play([pyt, goodLife])
         await wait(60) { player.nextMixPlan != nil && player.status == .ready && player.position > 1 }
         let first = player.nextMixPlan
-        check("P.Y.T. → Good Life plans its approved transition", first?.summary.hasPrefix("Sample match") == true, first?.summary ?? "none")
+        check("P.Y.T. → Good Life plans its approved transition", first?.summary.isSampleMix == true, first?.summary ?? "none")
         player.seek(to: 175) // inside the approach, which starts about 40 s before 204 s
         await wait(4)
         player.playNext([hbfs])
@@ -142,7 +142,7 @@ enum PlayNextTest {
         let chosen = player.nextMixPlan
         let best = player.nextMixCandidates.first
         check("when the best transition can't be reached any more, a reachable one is used for this play",
-              chosen != nil && best?.summary.hasPrefix("Sample match") == true && chosen.map { $0.outStart - ($0.approach ?? 0) > 185 } == true,
+              chosen != nil && best?.summary.isSampleMix == true && chosen.map { $0.outStart - ($0.approach ?? 0) > 185 } == true,
               "best: \(best?.summary ?? "-"); used: \(chosen.map { String(format: "%@ out at %.1f s", $0.summary, $0.outStart) } ?? "-")")
         var ran = false
         await wait(60) {
@@ -152,8 +152,14 @@ enum PlayNextTest {
         check("and it runs", ran && player.currentSong?.id == goodLife.id)
         player.play([pyt, goodLife])
         await wait(30) { player.nextMixPlan != nil }
-        check("the next time the pair plays from the start, the approved transition is back", player.nextMixPlan?.summary.hasPrefix("Sample match") == true, player.nextMixPlan?.summary ?? "-")
+        check("the next time the pair plays from the start, the approved transition is back", player.nextMixPlan?.summary.isSampleMix == true, player.nextMixPlan?.summary ?? "-")
         player.pause()
         print(failures == 0 ? "all Play Next checks passed" : "\(failures) Play Next checks FAILED")
     }
+}
+
+extension String {
+    /// A plan summary for a sample transition: "Known sample" when the sample link is in the
+    /// curated database, "Sample match" when it was found by listening.
+    var isSampleMix: Bool { hasPrefix("Known sample") || hasPrefix("Sample match") }
 }

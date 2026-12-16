@@ -35,7 +35,7 @@ AutoMix plans each transition from beats, key and known samples. Built in SwiftU
 ## What's new in 3.0
 
 - **Local Music.** Add folders of FLAC, ALAC, MP3, AAC, Opus, WAV, AIFF or E-AC-3 files. Albums you also stream get a version picker with Lossless, Hi-Res Lossless and Dolby Atmos badges.
-- **Karaoke.** Turn the vocals down, or off, on any song apart from music videos and Atmos or surround files. The stem model AutoMix already uses removes them on your Mac. Songs play straight through, without AutoMix, while karaoke is on.
+- **Karaoke.** Turn the vocals down, or off, on any song apart from music videos and Atmos or surround files, and not with bit-perfect output on. The stem model AutoMix already uses removes them on your Mac. Songs play straight through, without AutoMix, while karaoke is on.
 - **Lyrics in the Apple Music style.** Words lift as they are sung, three dots fill instrumental breaks, and all six lyric sources are asked at once.
 - **Faster concerts.** Upcoming concerts by the artists you play most, now with Songkick listings, also shown on Home.
 - **Library tools.** New sorts and filters, a searchable playlist picker, scheduled backups and a filter for AI-labelled songs. Dock progress and resume on launch are there to turn on.

@@ -39,11 +39,11 @@ enum Onboarding {
 
     /// Shown when GitHub can't be reached.
     static let bundledNotes = """
-    **Local Music.** Add folders of your own files (FLAC, ALAC, WAV, AIFF, MP3, AAC, Ogg Opus, E-AC-3). Albums you also stream get a version menu, Hi-Res Lossless and Dolby Atmos badges, and tracks missing from your copy play streamed. Albums that aren't on YouTube Music appear on the artist's page.
+    **Local Music.** Add folders of your own files (FLAC, ALAC, MP3, AAC, Opus, WAV, AIFF, E-AC-3). Albums you also stream get a version menu, Hi-Res Lossless and Dolby Atmos badges, and tracks missing from your copy play streamed. Albums that aren't on YouTube Music appear on the artist's page.
 
     **Lyrics, restyled.** Apple Music style word lift and glow, three-dot breaks, distance blur, songwriter credits and all sources asked at once, with an option to always show background vocals.
 
-    **Karaoke.** Turn the vocals down, or off, on any song with the stem model.
+    **Karaoke.** Turn the vocals down, or off, on any song with the stem model, apart from music videos, Atmos or surround files, and not with bit-perfect output on.
 
     **Concerts.** Much faster, from your cache at once, with Songkick listings alongside MusicBrainz.
 
@@ -74,7 +74,10 @@ enum Onboarding {
 struct WelcomeSheet: View {
     @Environment(AppModel.self) private var model
     @Environment(\.dismiss) private var dismiss
-    @ViewState private var page = 0
+    /// The window test can open the sheet on a later page (METROLIST_WINDOWTEST_WELCOMEPAGE=0…4).
+    @ViewState private var page = Int(ProcessInfo.processInfo.environment["METROLIST_WINDOWTEST_WELCOMEPAGE"] ?? "") ?? 0
+    /// METROLIST_WINDOWTEST_WELCOMESIGNIN=1 opens the sign-in sheet at once, for the window test.
+    @ViewState private var signingIn = ProcessInfo.processInfo.environment["METROLIST_WINDOWTEST_WELCOMESIGNIN"] == "1"
     private let pages = 5
 
     var body: some View {
@@ -84,24 +87,25 @@ struct WelcomeSheet: View {
                 switch page {
                 case 0:
                     step("music.note.house", "Welcome to Metrolist+",
-                         "YouTube Music on your Mac, with AutoMix transitions, synced lyrics, your own music files and concerts near you.")
+                         "YouTube Music desktop native on your Mac, with AutoMix transitions, synchronised lyrics, offline, ad-free playback and local file support.")
                 case 1:
-                    step("person.crop.circle", "Your YouTube Music Account",
-                         "Signing in is optional. It brings your playlists, likes and a personal Home. You can sign in now or later in Settings › Account.") {
+                    step("person.crop.circle", "Sign into your YouTube Music Account",
+                         "Using an account is optional, but provides synchronised listening history, personalised recommendations and access to your playlists and liked songs. Sign in now or later in Settings › Account.") {
                         if model.account.isSignedIn {
                             Label("Signed in", systemImage: "checkmark.circle.fill").foregroundStyle(.green)
                         } else {
-                            SettingsLink { Text("Open Account Settings…") }
+                            // The same button and Google sign-in sheet as Settings › Account.
+                            Button("Sign In…") { signingIn = true }
                         }
                     }
                 case 2:
                     step("wand.and.rays", "AutoMix",
-                         "Songs blend into each other like a DJ set: matched tempo, aligned beats and, with the stem model, vocals that never clash. Music videos always play straight through.") {
+                         "Enable AutoMix for intelligent transitions and song mixes with support for tempo matching, beat alignment, sample detection and stem separation.") {
                         Toggle("Use AutoMix", isOn: $settings.autoMix).toggleStyle(.switch).fixedSize()
                     }
                 case 3:
-                    step("internaldrive", "Your Own Music",
-                         "Add folders of music files and they play alongside YouTube Music, in lossless, Hi-Res and Dolby Atmos. Files are only read, never changed.") {
+                    step("internaldrive", "Local Music",
+                         "Add your local music files to play alongside streamed music, with support for bit-perfect lossless playback, Hi-Res and Dolby Atmos audio. Files are only read, no changes are made.") {
                         Button("Add a Folder…") { LocalMusicSettings.chooseFolder() }
                         if !LocalLibrary.shared.folders.isEmpty {
                             Text("\(LocalLibrary.shared.folders.count) folder\(LocalLibrary.shared.folders.count == 1 ? "" : "s") added").foregroundStyle(.secondary)
@@ -109,7 +113,7 @@ struct WelcomeSheet: View {
                     }
                 default:
                     step("ticket", "Concerts Near You",
-                         "Concerts lists upcoming shows by the artists you play most. Choose your town on the Concerts page whenever you like.")
+                         "Discover upcoming concerts from the artists you listen to most. Choose your location and discover nearby events on the Concerts page any time.")
                 }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
@@ -132,6 +136,14 @@ struct WelcomeSheet: View {
             .padding(20)
         }
         .frame(width: 560, height: 420)
+        .sheet(isPresented: $signingIn) {
+            SignInSheet { cookie in
+                model.account.signIn(cookie: cookie)
+                signingIn = false
+            } onCancel: {
+                signingIn = false
+            }
+        }
     }
 
     private func step(_ symbol: String, _ title: String, _ text: String, @ViewBuilder extra: () -> some View = { EmptyView() }) -> some View {

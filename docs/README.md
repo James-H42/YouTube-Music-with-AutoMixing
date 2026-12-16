@@ -22,6 +22,20 @@ README uses.
 - [`../Tools/ml/README.md`](../Tools/ml/README.md) explains the Python tools for the beat model,
   the stem model, the sample gate and the queue order.
 
+## Design notes
+
+- [`Metrolist v14 integration plan.md`](Metrolist%20v14%20integration%20plan.md): how the Android
+  app's version 14 features were brought to the Mac, with the security rules they follow.
+- [`Device Connect protocol review.md`](Device%20Connect%20protocol%20review.md): the pairing
+  protocol between the Mac and Metrolist for Android.
+- [`Shared queue design.md`](Shared%20queue%20design.md): the shared queue for guests on the
+  local network.
+- [`Casting threat model.md`](Casting%20threat%20model.md): why casting was left out.
+- [`UPSTREAM_REVIEW_v3.md`](UPSTREAM_REVIEW_v3.md): fixes from upstream Metrolist considered for 3.0.
+- [`automix-progress.md`](automix-progress.md): the session log of the AutoMix redevelopment.
+- [`RELEASE_NOTES_v3.0.md`](RELEASE_NOTES_v3.0.md): what changed in 3.0.
+- [`marketing/`](marketing/): the generator for the README images (`build.py`).
+
 ## Working on the code
 
 - [`PROJECT_GUIDE.md`](PROJECT_GUIDE.md) is the handover guide for developers and coding agents.

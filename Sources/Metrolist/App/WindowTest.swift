@@ -106,6 +106,7 @@ enum WindowTest {
             if let name = ProcessInfo.processInfo.environment["METROLIST_WINDOWTEST_SHEET"] {
                 try? await Task.sleep(for: .seconds(4))
                 if let sheet = mainWindow?.attachedSheet { captureWindow(sheet, "sheet-\(name)") } else { print("no sheet") }
+                if let inner = mainWindow?.attachedSheet?.attachedSheet { try? await Task.sleep(for: .seconds(4)); captureWindow(inner, "sheet-\(name)-inner") }
                 exit(0)
             }
             // METROLIST_WINDOWTEST_ROUTES="album:ID artist:ID localalbum:ID": each page pushed and

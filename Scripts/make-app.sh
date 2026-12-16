@@ -22,7 +22,13 @@ if [[ -f Resources/AppIcon.icns && -f Resources/Assets.car ]]; then
   cp Resources/AppIcon.icns Resources/Assets.car "$APP/Contents/Resources/"
 else
   echo "warning: Resources/AppIcon.icns or Assets.car missing; using the plain icon"
-  swift Scripts/make-icon.swift build/AppIcon.iconset Resources/AppIcon-source.png >/dev/null 2>&1 && iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns || echo "warning: icon generation failed"
+  # Resources/AppIcon-source.png is the finished icon at 1024 px (rendered from AppIcon.icon).
+  mkdir -p build/AppIcon.iconset
+  for size in 16 32 128 256 512; do
+    sips -z $size $size Resources/AppIcon-source.png --out "build/AppIcon.iconset/icon_${size}x${size}.png" >/dev/null
+    sips -z $((size * 2)) $((size * 2)) Resources/AppIcon-source.png --out "build/AppIcon.iconset/icon_${size}x${size}@2x.png" >/dev/null
+  done
+  iconutil -c icns build/AppIcon.iconset -o build/AppIcon.icns || echo "warning: icon generation failed"
   [[ -f build/AppIcon.icns ]] && cp build/AppIcon.icns "$APP/Contents/Resources/AppIcon.icns"
 fi
 # AutoMix's beat model (Beat This!, MIT licence), its front-end constants and its licence notice,

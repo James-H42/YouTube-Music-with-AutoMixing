@@ -48,7 +48,7 @@ body:
     attributes:
       label: Metrolist+ version
       description: Choose About Metrolist+ in the Metrolist+ menu.
-      placeholder: "2.0"
+      placeholder: "3.0"
     validations:
       required: true
   - type: dropdown

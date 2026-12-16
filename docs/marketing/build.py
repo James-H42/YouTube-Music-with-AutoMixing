@@ -111,7 +111,7 @@ h1{font-weight:700;letter-spacing:-.022em;line-height:1.04}
 /* overlays inside the Mac screen */
 .sheet{position:absolute;border-radius:1.2em;box-shadow:0 2em 5em rgba(0,0,0,.55),0 0 0 .08em rgba(255,255,255,.12)}
 .dim{position:absolute;inset:0;background:rgba(0,0,0,.38)}
-.pop{position:absolute;border-radius:.9em;box-shadow:0 1.2em 3em rgba(0,0,0,.5)}
+.pop{position:absolute;filter:drop-shadow(0 1.2em 2.4em rgba(0,0,0,.5))}
 .brand{display:flex;align-items:center;gap:26px}
 .brand img{width:104px;height:104px;border-radius:23px;box-shadow:0 10px 30px rgba(20,40,90,.25)}
 """
@@ -137,10 +137,13 @@ W, H = 1600, 1000
 MAC_W = 870          # layout width of the MacBook on a feature card (bezel is 1.18x wider)
 MAC_X = (W - MAC_W) // 2
 MAC_Y = 222
+EQ_MAC_W = 1180     # the equalizer card shows a larger MacBook; its base runs off the bottom
 
 
-def card(title, sub, device_html, detail=(), foot="", glow="#9ec5ff", glow2="#c9b8ff", top=62):
-    body = text_block(top, title, sub, detail) + f'<div class="stage" style="left:{MAC_X}px;top:{MAC_Y}px">{device_html}</div>'
+def card(title, sub, device_html, detail=(), foot="", glow="#9ec5ff", glow2="#c9b8ff", top=62, x=None, y=None):
+    x = MAC_X if x is None else x
+    y = MAC_Y if y is None else y
+    body = text_block(top, title, sub, detail) + f'<div class="stage" style="left:{x}px;top:{y}px">{device_html}</div>'
     if foot:
         body += f'<div class="foot">{html.escape(foot)}</div>'
     return page(W, H, body, glows=[(MAC_X - 160, 380, 700, 520, glow), (MAC_X + 520, 300, 680, 560, glow2)])
@@ -162,21 +165,20 @@ def images():
         detail=("Blend", "Lyric match", "Sound match", "Sample match", "Tempo match", "Fade"),
         glow="#ffb3d1", glow2="#b9a8ff")
     out["card-automix-editor"] = card(
-        "See why it mixed there",
-        "Every transition comes with its reason. Move the mix point, shape the curves or pick another plan.",
+        "Understand and Customize Transitions",
+        "Every AutoMix transition comes with reasoning. Choose AutoMix recommendations or create your own unique mix.",
         mac("automix-playing.jpg", MAC_W, overlay=sheet_overlay("automix-editor.png", 4.5, 43.05)),
         detail=("Tempo and key for both songs", "Stems for vocals, drums and bass", "Planned on your Mac"),
         glow="#ffc9a8", glow2="#a8c8ff")
     out["card-local"] = card(
         "Bring your music",
-        "FLAC, ALAC, WAV, AIFF, MP3 and Dolby Atmos files join your library. Lossless plays bit-perfect.",
+        "FLAC, ALAC, WAV, AIFF, MP3 and Dolby Atmos files join your library. Bit-perfect playback for lossless files.",
         mac("local-music.jpg", MAC_W),
         detail=("Bit-perfect at each file's own sample rate", "Your files are never changed"),
-        foot="Dolby Atmos files play as a stereo fold-down.",
         glow="#9fe3c9", glow2="#a8c8ff")
     out["card-versions"] = card(
-        "Your copy and the stream, one page",
-        "Own an album you also stream? Both share its page. Pick your Hi-Res vinyl rip or YouTube Music.",
+        "Multiple Versions, One Page",
+        "Own local files of an album you also stream? Switch between versions from the same shared album page.",
         mac("your-name-hires.jpg", MAC_W),
         detail=("Streamed (YouTube Music)", "Lossless", "Hi-Res Lossless", "Dolby Atmos"),
         glow="#a8e0ff", glow2="#c8b8ff")
@@ -187,8 +189,8 @@ def images():
         detail=("Japanese with dictionary readings", "Korean in Revised Romanization", "Chinese in pinyin"),
         glow="#c6b3ff", glow2="#ffb8d8")
     out["card-karaoke"] = card(
-        "Take the vocals out",
-        "Turn the singer down, or off, and sing along to the synced lyrics.",
+        "Karaoke Mode",
+        "Remove vocals or reduce vocal volume to sing along with synchronized lyrics.",
         mac("karaoke-abba.jpg", MAC_W, overlay=KARAOKE_POPOVER),
         detail=("Vocals separated on your Mac", "Any song, streamed or your own"),
         glow="#ffd0a8", glow2="#ffb3e6")
@@ -201,9 +203,9 @@ def images():
     out["card-equalizer"] = card(
         "Tuned to your headphones",
         "Search for your model's AutoEq profile, or shape up to ten filters yourself.",
-        mac("home.jpg", MAC_W, overlay=sheet_overlay("equalizer.png", 10.5, 47.22)),
+        mac("home.jpg", EQ_MAC_W, overlay=sheet_overlay("equalizer.png", 4.0, 62.0)),
         detail=("Parametric filters", "Preamp", "Presets", "Limiter against clipping"),
-        glow="#b0f0e0", glow2="#a8c0ff")
+        glow="#b0f0e0", glow2="#a8c0ff", x=(W - EQ_MAC_W) // 2)
     out["card-free"] = card(
         "Music without ads",
         "Free and open source. Stream songs, albums and music videos from YouTube Music with no ads.",

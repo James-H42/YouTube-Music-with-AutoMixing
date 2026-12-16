@@ -592,7 +592,8 @@ private struct AccountSettings: View {
 }
 
 /// Google's own sign-in page in a web view; the session cookie is read once sign-in completes.
-private struct SignInSheet: View {
+/// Settings › Account and the Welcome sheet both open it.
+struct SignInSheet: View {
     let onComplete: (String) -> Void
     let onCancel: () -> Void
 
