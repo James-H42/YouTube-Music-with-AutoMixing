@@ -39,17 +39,11 @@ enum Onboarding {
 
     /// Shown when GitHub can't be reached.
     static let bundledNotes = """
-    **Local Music.** Add folders of your own files (FLAC, ALAC, MP3, AAC, Opus, WAV, AIFF, E-AC-3). Albums you also stream get a version menu, Hi-Res Lossless and Dolby Atmos badges, and tracks missing from your copy play streamed. Albums that aren't on YouTube Music appear on the artist's page.
+    **New AutoMix engine.** It learned from 173 transitions by Apple Music, Spotify users and DJs. Blends bring the next song's highs in first and swap the bass on the bar line. A song that opens with its beat can start there at full level, as DJs do. Far fewer pairs end in a plain fade.
 
-    **Lyrics, restyled.** Apple Music style word lift and glow, three-dot breaks, distance blur, songwriter credits and all sources asked at once, with an option to always show background vocals.
+    **Cleaner stems.** Vocals, bass and drums change hands together, and two singers never overlap. If the stems aren't ready before a transition starts, it uses the equalizer from start to end.
 
-    **Karaoke.** Turn the vocals down, or off, on any song with the stem model, apart from music videos, Atmos or surround files, and not with bit-perfect output on.
-
-    **Concerts.** Much faster, from your cache at once, with Songkick listings alongside MusicBrainz.
-
-    **Library.** Recently Played and Most Played sorts, Liked and Downloaded filters, a searchable playlist picker, scheduled backups, Dock progress, resume on launch and skipping songs YouTube Music labels as AI-generated.
-
-    **Lighter.** AutoMix and playback use less power, and animated artwork pauses when hidden or in Low Power Mode.
+    **Lighter.** Playback uses about half the processor time of 3.0, song analysis takes about 2.5 seconds instead of 12, and memory stays under 1.5 GB during a stem transition.
     """
 
     /// The release notes for this version from the repository's GitHub releases (read-only).

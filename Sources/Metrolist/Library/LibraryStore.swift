@@ -67,19 +67,69 @@ private struct LibraryData: Codable {
     }
 }
 
+/// The library's contents while the app runs. Each field is observed on its own, so recording a
+/// play, say, redraws what shows the history and not every row that shows a song.
+@MainActor
+@Observable
+private final class LibraryContents {
+    var songs: [String: Song] = [:]
+    var liked: [String] = []
+    var playlists: [LocalPlaylist] = []
+    var albums: [AlbumItem] = []
+    var artists: [ArtistItem] = []
+    var savedPlaylists: [PlaylistItem] = []
+    var history: [HistoryEntry] = []
+    var playCounts: [String: Int] = [:]
+    var synced: [String: [String]] = [:]
+    var sidebarOrder: [String] = []
+    var collectionPlays: [String: Date] = [:]
+
+    /// All of it, as it is stored.
+    var stored: LibraryData {
+        get {
+            var data = LibraryData()
+            data.songs = songs
+            data.liked = liked
+            data.playlists = playlists
+            data.albums = albums
+            data.artists = artists
+            data.savedPlaylists = savedPlaylists
+            data.history = history
+            data.playCounts = playCounts
+            data.synced = synced
+            data.sidebarOrder = sidebarOrder
+            data.collectionPlays = collectionPlays
+            return data
+        }
+        set {
+            songs = newValue.songs
+            liked = newValue.liked
+            playlists = newValue.playlists
+            albums = newValue.albums
+            artists = newValue.artists
+            savedPlaylists = newValue.savedPlaylists
+            history = newValue.history
+            playCounts = newValue.playCounts
+            synced = newValue.synced
+            sidebarOrder = newValue.sidebarOrder
+            collectionPlays = newValue.collectionPlays
+        }
+    }
+}
+
 /// The user's local library: liked songs, playlists, saved albums/artists and listening
 /// history. Stored as JSON so everything, including downloads' metadata, works offline.
 @MainActor
 @Observable
 final class LibraryStore {
-    private var data = LibraryData()
+    @ObservationIgnored private let data = LibraryContents()
     private var likedIds: Set<String> = []
     @ObservationIgnored private var saveTask: Task<Void, Never>?
 
     init() {
         if let raw = try? Data(contentsOf: AppPaths.library),
            let decoded = try? JSONDecoder().decode(LibraryData.self, from: raw) {
-            data = decoded
+            data.stored = decoded
         }
         likedIds = Set(data.liked)
     }
@@ -142,8 +192,12 @@ final class LibraryStore {
 
     /// Stores song metadata so it can be shown later without a network connection.
     func remember(_ songs: [Song]) {
+        // Most songs a page shows are known already, exactly as they are: nothing is redrawn or
+        // written for those.
+        var changed = false
         for song in songs {
-            if var existing = data.songs[song.id] {
+            if let known = data.songs[song.id] {
+                var existing = known
                 existing.title = song.title
                 if !song.artists.isEmpty { existing.artists = song.artists }
                 existing.album = song.album ?? existing.album
@@ -155,12 +209,14 @@ final class LibraryStore {
                     existing.videoType = type
                     existing.isVideo = song.isVideo
                 }
+                guard existing != known else { continue }
                 data.songs[song.id] = existing
             } else {
                 data.songs[song.id] = song
             }
+            changed = true
         }
-        scheduleSave()
+        if changed { scheduleSave() }
     }
 
     /// Saved videos whose kind isn't known yet (saved before it was kept).
@@ -417,11 +473,23 @@ final class LibraryStore {
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(500))
             guard !Task.isCancelled, let self else { return }
-            self.saveNow()
+            // Encoding a large library takes a while: not on the main thread.
+            let snapshot = self.data.stored
+            Self.writer.async { Self.write(snapshot) }
         }
     }
 
+    /// Writes the library before returning (quitting, backing up). Writes happen one at a time,
+    /// in order, so an earlier one still under way can't replace this one.
     func saveNow() {
+        saveTask?.cancel()
+        let snapshot = data.stored
+        Self.writer.sync { Self.write(snapshot) }
+    }
+
+    private nonisolated static let writer = DispatchQueue(label: "metrolist.library-writer", qos: .utility)
+
+    private nonisolated static func write(_ data: LibraryData) {
         if let raw = try? JSONEncoder().encode(data) {
             try? raw.write(to: AppPaths.library, options: .atomic)
         }
@@ -518,8 +586,9 @@ extension LibraryStore {
     /// Reads the library file again, after a restore has replaced it.
     func reloadFromDisk() {
         saveTask?.cancel()
-        data = LibraryData()
-        if let raw = try? Data(contentsOf: AppPaths.library), let decoded = try? JSONDecoder().decode(LibraryData.self, from: raw) { data = decoded }
+        Self.writer.sync {}
+        let raw = try? Data(contentsOf: AppPaths.library)
+        data.stored = raw.flatMap { try? JSONDecoder().decode(LibraryData.self, from: $0) } ?? LibraryData()
         likedIds = Set(data.liked)
     }
 }

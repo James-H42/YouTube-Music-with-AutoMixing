@@ -9,6 +9,28 @@ import AVFoundation
 enum WindowTest {
     static var isEnabled: Bool { ProcessInfo.processInfo.environment["METROLIST_WINDOWTEST"] == "1" }
 
+    /// Test windows stay behind every other app's windows and never take the keyboard, so tests can
+    /// run while the owner works. `METROLIST_WINDOWTEST_FRONT=1` opens them in front instead.
+    nonisolated static var staysBehind: Bool {
+        let environment = ProcessInfo.processInfo.environment
+        return environment["METROLIST_WINDOWTEST"] == "1" && environment["METROLIST_WINDOWTEST_FRONT"] != "1"
+    }
+
+    static func stayBehind() {
+        guard staysBehind else { return }
+        NSApp.setActivationPolicy(.accessory)
+        NotificationCenter.default.addObserver(forName: NSWindow.didUpdateNotification, object: nil, queue: nil) { note in
+            MainActor.assumeIsolated {
+                let below = NSWindow.Level(rawValue: NSWindow.Level.normal.rawValue - 1)
+                if let window = note.object as? NSWindow, window.level == .normal { window.level = below }
+            }
+        }
+    }
+
+    private static func bringForward(_ window: NSWindow) {
+        if staysBehind { window.orderBack(nil) } else { window.makeKeyAndOrderFront(nil) }
+    }
+
     static func run() {
         Task { @MainActor in
             try? await Task.sleep(for: .seconds(2))
@@ -19,7 +41,7 @@ enum WindowTest {
                 // macOS window tiling (Window > Move & Resize > Fill), which re-tiles windows
                 // whose frame changes: METROLIST_WINDOWTEST_TILE=1.
                 if ProcessInfo.processInfo.environment["METROLIST_WINDOWTEST_TILE"] == "1" {
-                    window.makeKeyAndOrderFront(nil)
+                    bringForward(window)
                     @MainActor func find(_ menu: NSMenu?, _ title: String) -> NSMenuItem? {
                         if let menu { menu.delegate?.menuNeedsUpdate?(menu); menu.update() }
                         if ProcessInfo.processInfo.environment["METROLIST_WINDOWTEST_MENUS"] == "1" { print("menu \(menu?.title ?? "-"): \(menu?.items.map(\.title) ?? [])") }
@@ -97,7 +119,7 @@ enum WindowTest {
                 let window = NSWindow(contentRect: CGRect(x: 200, y: 200, width: 680, height: 600), styleMask: [.titled, .closable, .fullSizeContentView], backing: .buffered, defer: false)
                 window.title = "Equalizer"
                 window.contentView = NSHostingView(rootView: EqualizerView().environment(AppModel.shared))
-                window.makeKeyAndOrderFront(nil)
+                bringForward(window)
                 try? await Task.sleep(for: .seconds(3))
                 captureWindow(window, "equalizer")
                 exit(0)
@@ -207,9 +229,11 @@ enum WindowTest {
             // the toolbar moves to a window of its own above the content.
             if ProcessInfo.processInfo.environment["METROLIST_WINDOWTEST_FULLSCREEN"] == "1", let window = mainWindow {
                 // Only the active app's window can enter full screen.
-                NSApp.setActivationPolicy(.regular)
-                NSApp.activate(ignoringOtherApps: true)
-                window.makeKeyAndOrderFront(nil)
+                if !staysBehind {
+                    NSApp.setActivationPolicy(.regular)
+                    NSApp.activate(ignoringOtherApps: true)
+                }
+                bringForward(window)
                 try? await Task.sleep(for: .seconds(1))
                 window.toggleFullScreen(nil)
                 try? await Task.sleep(for: .seconds(3))
@@ -313,6 +337,7 @@ enum WindowTest {
             return
         }
         await wait(seconds)
+        print("window visible=\(mainWindow?.occlusionState.contains(.visible) == true)")
         print("POWER DONE playing=\(player.isPlaying) at \(Int(player.position)) s song=\(player.currentSong?.id ?? "-")")
     }
 

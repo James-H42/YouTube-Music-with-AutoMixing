@@ -1,3 +1,4 @@
+import Accelerate
 import AVFoundation
 
 /// Whole-file decoding to mono at a chosen rate, for analysis front-ends that need more
@@ -15,9 +16,7 @@ enum AudioDecode {
             while case .packet(let packet) = demuxer.next() {
                 if decoder == nil { decoder = OpusDecoder(channels: demuxer.track?.channels ?? 2) }
                 guard let buffer = decoder?.decode(packet.data), let channels = buffer.floatChannelData else { continue }
-                let left = channels[0]
-                let right = channels[min(1, Int(buffer.format.channelCount) - 1)]
-                for frame in 0 ..< Int(buffer.frameLength) { samples.append((left[frame] + right[frame]) * 0.5) }
+                appendMono(channels, buffer, to: &samples)
             }
             return samples.isEmpty ? nil : (samples, 48_000)
         }
@@ -27,11 +26,20 @@ enum AudioDecode {
         var samples: [Float] = []
         while audio.framePosition < audio.length, (try? audio.read(into: buffer)) != nil, buffer.frameLength > 0,
               let channels = buffer.floatChannelData {
-            let left = channels[0]
-            let right = channels[min(1, Int(buffer.format.channelCount) - 1)]
-            for frame in 0 ..< Int(buffer.frameLength) { samples.append((left[frame] + right[frame]) * 0.5) }
+            appendMono(channels, buffer, to: &samples)
         }
         return samples.isEmpty ? nil : (samples, audio.processingFormat.sampleRate)
+    }
+
+    /// Adds the mean of a buffer's first two channels to `samples`.
+    private static func appendMono(_ channels: UnsafePointer<UnsafeMutablePointer<Float>>, _ buffer: AVAudioPCMBuffer, to samples: inout [Float]) {
+        let count = Int(buffer.frameLength)
+        let right = channels[min(1, Int(buffer.format.channelCount) - 1)]
+        withUnsafeTemporaryAllocation(of: Float.self, capacity: count) { mean in
+            var half: Float = 0.5
+            vDSP_vasm(channels[0], 1, right, 1, &half, mean.baseAddress!, 1, vDSP_Length(count))
+            samples.append(contentsOf: mean)
+        }
     }
 
     /// Both channels at the file's own rate (48 kHz for Opus), for stem separation.
@@ -73,6 +81,101 @@ enum AudioDecode {
             right.append(contentsOf: UnsafeBufferPointer(start: channels[min(1, Int(buffer.format.channelCount) - 1)], count: count))
         }
         return left.isEmpty ? nil : (left, right, audio.processingFormat.sampleRate, 0)
+    }
+
+    /// The part of `stereo(file:)` between two song times (as playback counts them), without
+    /// decoding or holding the rest of the song: the packets before it are stepped over, and
+    /// decoding starts five seconds early so that the decoder has settled long before the first
+    /// sample kept. `start` is the song time of that sample. Nil for a second or less of audio.
+    static func stretch(file: URL, from start: Double, to end: Double) -> (left: [Float], right: [Float], rate: Double, start: Double)? {
+        var left: [Float] = []
+        var right: [Float] = []
+        var rate = 48_000.0
+        var offset = 0.0
+        /// The samples to keep, counted from the first the whole song would decode to.
+        var first = 0
+        var last = 0
+        func setRange() {
+            first = max(0, Int(((start - offset) * rate).rounded()))
+            last = max(first, Int(((end - offset) * rate).rounded()))
+            left.reserveCapacity(last - first)
+            right.reserveCapacity(last - first)
+        }
+        func keep(_ buffer: AVAudioPCMBuffer, at position: Int) {
+            let from = max(first, position) - position
+            let to = min(last, position + Int(buffer.frameLength)) - position
+            guard from < to, let channels = buffer.floatChannelData else { return }
+            left.append(contentsOf: UnsafeBufferPointer(start: channels[0] + from, count: to - from))
+            right.append(contentsOf: UnsafeBufferPointer(start: channels[min(1, Int(buffer.format.channelCount) - 1)] + from, count: to - from))
+        }
+        var position = 0
+        if file.pathExtension.lowercased() == "webm" {
+            let demuxer = WebMDemuxer(source: FileByteSource(url: file))
+            var decoder: OpusDecoder?
+            var opening: AVAudioPCMBuffer?
+            var ranged = false
+            while case .packet(let packet) = demuxer.next() {
+                if ranged, position >= last { break }
+                if ranged, let frames = opusFrames(packet.data), position + frames < first - 5 * 48_000 {
+                    position += frames
+                    continue
+                }
+                if decoder == nil { decoder = OpusDecoder(channels: demuxer.track?.channels ?? 2) }
+                guard let buffer = decoder?.decode(packet.data) else { continue }
+                if !ranged {
+                    if position == 0 {
+                        // The range is known only from the second packet's time (see `stereo`).
+                        opening = copy(buffer)
+                        position = Int(buffer.frameLength)
+                        continue
+                    }
+                    offset = Double(packet.timeNs) / 1_000_000_000 - Double(position) / 48_000
+                    setRange()
+                    ranged = true
+                    if let opening { keep(opening, at: 0) }
+                }
+                keep(buffer, at: position)
+                position += Int(buffer.frameLength)
+            }
+        } else {
+            guard let audio = try? AVAudioFile(forReading: file),
+                  let buffer = AVAudioPCMBuffer(pcmFormat: audio.processingFormat, frameCapacity: 16_384)
+            else { return nil }
+            rate = audio.processingFormat.sampleRate
+            setRange()
+            while position < last, audio.framePosition < audio.length, (try? audio.read(into: buffer)) != nil, buffer.frameLength > 0 {
+                keep(buffer, at: position)
+                position += Int(buffer.frameLength)
+            }
+        }
+        guard left.count > Int(rate) else { return nil }
+        return (left, right, rate, Double(first) / rate + offset)
+    }
+
+    private static func copy(_ buffer: AVAudioPCMBuffer) -> AVAudioPCMBuffer? {
+        guard let result = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: buffer.frameLength),
+              let source = buffer.floatChannelData, let target = result.floatChannelData else { return nil }
+        for channel in 0 ..< Int(buffer.format.channelCount) { memcpy(target[channel], source[channel], Int(buffer.frameLength) * 4) }
+        result.frameLength = buffer.frameLength
+        return result
+    }
+
+    /// The length of an Opus packet's audio in 48 kHz samples, from its first byte or two
+    /// (RFC 6716, section 3.1).
+    static func opusFrames(_ packet: Data) -> Int? {
+        guard let toc = packet.first else { return nil }
+        let configuration = Int(toc >> 3)
+        let frame: Int
+        switch configuration {
+        case 0 ..< 12: frame = [480, 960, 1_920, 2_880][configuration & 3]
+        case 12 ..< 16: frame = [480, 960][configuration & 1]
+        default: frame = 120 << (configuration & 3)
+        }
+        switch toc & 3 {
+        case 0: return frame
+        case 1, 2: return frame * 2
+        default: return packet.count > 1 ? frame * Int(packet[packet.startIndex + 1] & 0x3F) : nil
+        }
     }
 
     /// Band-limited sample-rate conversion through Core Audio.

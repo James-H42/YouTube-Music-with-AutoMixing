@@ -458,7 +458,7 @@ enum Probe {
             return (time - x.beats[next - 1]) / (x.beats[next] - x.beats[next - 1])
         }
         var errors: [Double] = []
-        let deadline = Date().addingTimeInterval(plan.duration(glide: true) + 16 + plan.approachDuration)
+        let deadline = Date().addingTimeInterval(plan.duration(glide: true) + 11 + lead + plan.approachDuration)
         var lastPrint = Date.distantPast
         var from: Int?
         while Date() < deadline {

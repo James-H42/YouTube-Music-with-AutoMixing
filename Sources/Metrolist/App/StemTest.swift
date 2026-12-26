@@ -57,6 +57,22 @@ enum StemTest {
         }
         print(String(format: "stems sum back to the input within %.1f dB", 10 * log10(energy / max(residual, 1e-12))))
 
+        // Separation decodes only the stretch it needs, which must be the same samples.
+        let whole = max(0, Int(((start - decoded.offset) * decoded.rate).rounded()))
+        guard let piece = AudioDecode.stretch(file: file, from: start, to: start + 20),
+              piece.left.count == min(decoded.left.count - whole, Int(((start + 20 - decoded.offset) * decoded.rate).rounded()) - whole),
+              piece.start == Double(whole) / decoded.rate + decoded.offset
+        else {
+            print("FAIL: the stretch decoded alone has another length or start")
+            return
+        }
+        let difference = piece.left.indices.reduce(Float(0)) { max($0, abs(piece.left[$1] - decoded.left[whole + $1]), abs(piece.right[$1] - decoded.right[whole + $1])) }
+        print("stretch decoded alone against the whole song: largest difference \(difference)")
+        guard difference < 1e-5 else {
+            print("FAIL: the stretch decoded alone differs")
+            return
+        }
+
         started = Date()
         guard let window = separator.separate(file: file, from: start, to: start + 20) else {
             print("FAIL: 20 s separation failed")

@@ -11,6 +11,7 @@ xcuserdata/
 
 # Agent and editor state on this Mac (CLAUDE.md and skills/ are tracked: other agents read them)
 .claude/
+.codex/
 
 # App data and credentials must never be committed. These are written to the app's data folder;
 # the rules catch a test home (METROLIST_HOME) made inside the repository by mistake.
@@ -32,7 +33,6 @@ samples.json
 !docs/PROJECT_GUIDE.md
 !docs/AUTOMIX_REFERENCE_MIXES.md
 !docs/AUTOMIX_BRANCH_MERGE_GUIDE.md
-!docs/RELEASE_NOTES_v3.0.md
 !docs/UPSTREAM_REVIEW_v3.md
 !docs/automix-progress.md
 !docs/Metrolist v14 integration plan.md

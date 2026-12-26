@@ -4,9 +4,15 @@ import SwiftUI
 final class AppDelegate: NSObject, NSApplicationDelegate {
     private var keyMonitor: Any?
 
+    func applicationWillFinishLaunching(_ notification: Notification) {
+        MainActor.assumeIsolated { WindowTest.stayBehind() }
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
-        NSApp.setActivationPolicy(.regular)
-        NSApp.activate()
+        if !WindowTest.staysBehind {
+            NSApp.setActivationPolicy(.regular)
+            NSApp.activate()
+        }
         MainActor.assumeIsolated {
             DeviceConnect.shared.restoreIfEnabled()
             DockProgress.shared.refresh()

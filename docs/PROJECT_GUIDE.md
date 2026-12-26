@@ -4,7 +4,8 @@ Read this first when continuing development. It gives the state of the project, 
 organised, the rules the owner has set (with their reasons), how to build and test, and what is
 still open. Features are described for users in `README.md`; this guide does not repeat them.
 
-Last updated: 2026-12-16 (v3.0 committed on `dev`, before its release). Update the "Status" and "Open items" sections at
+Last updated: 2026-12-23 (**version 3.1 is built and waits for the owner to publish it**, see the first
+Status section). Update the "Status" and "Open items" sections at
 the end of any session that changes them, and keep the rest in step with the code.
 
 ## What this is
@@ -253,7 +254,7 @@ Tools/                AutoMix ground truth (groundtruth/) and Python ML tools (m
   explanations in Sound settings are `InfoTip` / `.info(_:)` (`UI/Components/InfoTip.swift`).
   - **With AutoMix:** everything AutoMix does goes through `settings.mixes` (AutoMix on and
     bit-perfect off): `mixPair`, so no plan, no tempo ramp and no stems; `sequencesAutoQueue`;
-    and the stem model's warm-up at launch. A deck gets a `StemMix` only from a cued
+    and the stem model's one-time preparation (`prepareFirstUse`). A deck gets a `StemMix` only from a cued
     transition. `reapplyOutputMode()` reloads the playing song when the setting changes, which
     cancels a cued mix and its stems.
 - **Video picture** (`NowPlayingVideo.swift`):
@@ -271,14 +272,15 @@ Tools/                AutoMix ground truth (groundtruth/) and Python ML tools (m
 
 Described in README "AutoMix" and in depth in `docs/paper/automix-paper.pdf`.
 
-**The components and how they fit together.** Ten parts, each with one job:
+**The components and how they fit together.** Eleven parts, each with one job:
 
 | Part | Kind | Job | Code |
 |---|---|---|---|
 | Track analysis | signal processing | tempo, beats, bars, key, per-beat harmony and tone colour, sections, loudness; once per song, cached as analysis version 7 | `TrackAnalysis.swift` |
 | Beat model | neural network (Beat This!, Core ML) | corrects a grid the tracker counted at 2:3 or 3:2 of the real beat; nothing else | `BeatModel.swift` |
 | Lyrics and sample data | online lookups | line-timed lyrics; sample links from MusicBrainz, or Genius with a token | `Lyrics/`, `SampleDatabase.swift` |
-| Planner | search and scoring | proposes up to six plans per pair (blends, lyric matches, sound matches, sample and tempo matches, ramps, fade) and ranks them | `MixPlanner.swift` |
+| AutoMixer | learned scoring, measured curves | leads: chooses where the songs change hands and makes a blend (as Apple does) or a drop (as DJs do) | `AutoMixer.swift` |
+| Earlier planner | search and scoring | sample and lyric matches, fallback and alternatives; proposes up to six plans per pair (blends, lyric matches, sound matches, sample and tempo matches, ramps, fade) and ranks them | `MixPlanner.swift` |
 | Sample gate | logistic model | decides whether an unlinked match at another speed is real shared material | `SampleGate` in `MixPlanner.swift` |
 | Tempo limit and ramps | rules from DJ statistics | Tempo matches stay within 20 % and 2 semitones; 12–20 % gaps get a slow ramp | `tempoMatchMaxStretch`, `rampMaxStretch` |
 | Stem separator | neural network (HT-Demucs, Core ML) | splits the two stretches an overlap covers into vocals, drums, bass and other, ahead of time | `StemSeparator.swift` |
@@ -302,7 +304,7 @@ In short:
 - `SampleDatabase.swift` looks up sample links on MusicBrainz, or on Genius with a token.
 - `MixSequencer.swift` orders the songs Autoplay lines up.
 - `BeatModel.swift` runs the Beat This! beat and bar-line model (MIT licence) through Core ML,
-  from `Models/` (bundled by `make-dist.sh`; `METROLIST_BEATMODEL=off` disables it). Analysis is
+  in half precision on the GPU, from `Models/` (bundled by `make-dist.sh`; `METROLIST_BEATMODEL=off` disables it). Analysis is
   version 7. The model only corrects a pulse the built-in tracker counted at 2:3 or 3:2; giving
   it a larger role was measured and made mixes worse (see `Tools/ml/README.md`).
 - `Tools/groundtruth/` holds style groups (`groups.csv`, for audits only; the app never reads
@@ -334,10 +336,10 @@ In short:
     (`vocalHandOver`: the outgoing vocals leave on the beat before the incoming ones start, when
     both sing for over a second), and gives each deck an `AudioEngine.StemMix`. The deck
     subtracts `(1 − gain) × stem` from what it reads.
-  - Decks read 3 s ahead (`AudioEngine.pump`), and stems change only what is read after they
-    are set. Late stems start from the deck's `readPosition`, faded in (`stemGains`). A side
-    whose stems weren't in place when the overlap began swaps its bass on the EQ
-    (`withoutStems`), because a stem plan switches the EQ bass swap off.
+  - Decks read 2 to 3 s ahead (`AudioEngine.pump`), and stems change only what is read after they are
+    set. So stems are used only if both sides have them before the playing deck reads the overlap
+    (`stemsInTime`); otherwise the plan's EQ version plays from start to end (`withoutStems`).
+  - Plans of `AutoMixer` (`MixPlan.swap` set) hand the voices over with `vocalLanes`, not `vocalHandOver`.
   - Opus decoding (`AudioDecode`) runs 3.5 ms ahead of playback's packet times;
     `AudioDecode.stereo` returns that offset. Analysis beat times share the offset; it cancels in
     transitions, so it was left alone.
@@ -396,7 +398,118 @@ why it works the way it does:
   - `Components/SongViews.swift`: `SongList`, where row clicks are not "chosen" except with
     `playsVideos`.
 
-## Status (2026-12-16, v3.0 ready to release)
+## Status (2026-12-23, v3.1 built, waiting for the owner to publish)
+
+Version 3.1 is the uncommitted working tree on `dev`, on top of `ff0e364`, whose content equals the
+published `main` (v3.0, `ed5f6b8`). `dist/` holds the packaged app. The steps to publish are in
+`docs/PUBLISH_v3.1.md` (ignored by git). Nobody has listened to the new engine yet.
+
+It has two parts: the efficient rebuild and the new AutoMix engine.
+
+### The new AutoMix engine
+
+- **What it learned from.** The songs in the owner's 44 videos were named from the picture, titles,
+  tracklists and comments (`Tools/ml/named_transitions.tsv`), and the full recordings lined up with the
+  videos (`Tools/ml/transition_songs.py`): 173 transitions with exact places, speeds and levels.
+- **Two styles were found.** Apple's AutoMix *blends*: the new highs about 6 s early, then the middle,
+  the bass in one step, the old song bending to the new tempo (up to 17 %). DJs *drop*: in 20 of 22
+  changes the new record starts within 3 s of its beginning, nearly always on its first beat, at full
+  level, and the old one rings out over about 3 s.
+- **`Mix/AutoMixer.swift`** makes both. A blend scores every pair of bar lines; a drop starts the new song
+  at its first bar line. Weights: `AutoMixerWeights.swift`, written by `train_automixer.py --write`.
+  `Recipe` holds the measured curves. Tempo counts of 3:2 and 4:3 are tried too (98 BPM read for 147).
+  - Order: a passage match of `strongMatch` (3.25) or more, anywhere in either song; then a drop if the
+    new song opens with beat and bass (`opensStrongly`); then blends; otherwise the drop comes last.
+  - Drops leave within the last 45 s. DJs also leave mid-song, but where could not be learned.
+- **`MixPlanner.candidates`**: a sample or lyric match the earlier planner ranked first stays first. The
+  earlier planner is the fallback (fade) and supplies alternatives. `--mixaudit --earlier-engine` runs
+  it alone; its 848 plans were identical to before when the engine went in.
+- **Stems** (`MixEngine`): both songs' stems are in place before the deck reads the overlap, or the whole
+  transition plays its EQ version (`stemsInTime`). Old voice, bass and drums end at the swap; two singers
+  never sing at once (`vocalLanes`). The player shows the new song from the swap (`MixPlan.swap`).
+
+**Measured on songs left out of training.** Blends (45): both ends within two bars of the reference 18 to
+22 % depending on the penalty, earlier planner 7 %, "leave late, enter early" 18 %. The true pair ranks in
+the best 0.3 % of all places (2.3 % for that simple rule). Drops (28): the exit is no better than leaving at
+the end. An earlier figure of 28 % came from wrong level curves (`levels` read the old song as silent
+until the new one began) and should not be quoted.
+
+**The earlier test pairs** (848, plans with stems):
+
+| Kind | Earlier planner | v3.1 |
+|---|---|---|
+| Fade | 144 | 41 |
+| Drop | - | 163 |
+| Blend or mix | 518 | 427 |
+| Sound match | 119 | 174 |
+| Sample match | 43 | 43 |
+| Tempo match | 24 | 0 |
+
+**Seven of the ten approved pairs have a new plan.** Unchanged: `y32ejtuxSjM > GTmbyuTKT_c` and
+`JhulBGMA7G4 > 2ulp_AMut14` (sample matches), `WTgNu7XHrrU > G8u3P7Xqlvo` (fade).
+
+Muted live runs: stems ready in 2 to 3.5 s (up to 9 s with four transitions separating at once), median
+beat error at most 44 ms, old song silent at the end. WUSYANAME > Lil Top jitters (10-90 %: ±175 ms).
+
+### The efficient rebuild
+
+Same features, same look. Measured against v3.0 (`ff0e364`) on an M3, both windows behind others:
+
+| Situation | v3.0 | Rebuild |
+|---|---|---|
+| Full-screen player with lyrics, 40 s | 34.9 % CPU, 1306 M instr/s | 19.3 %, 489 M instr/s |
+| Main window, playing | 6.0 %, 150 M instr/s | 3.2 %, 83 M instr/s |
+| No window visible, playing | 6.0 %, 123 M instr/s | 2.4 %, 58 M instr/s |
+| Analysing two songs, then a stem transition: peak memory | 2.42 GB | 1.45 GB |
+| The same, once settled | 1.49 GB | 0.34 GB |
+| Analysing a song | about 12 s | about 2.5 s |
+
+**The new engine keeps this.** Measured the same day, whole runs of the rebuild without and with it:
+
+| Run | Without | With |
+|---|---|---|
+| Analyse two songs, then a stem transition (54 s) | 78 to 84 G instr, peak 1388 to 1408 MB | 78 G, 1386 MB |
+| The same, a pair the new engine plans | 66.9 G, 1275 MB | 66.5 G, 1270 MB |
+| Full-screen player (34 s) | 11.1 G, 106 MB | 10.8 G, 105 MB |
+| Main window / hidden (34 s) | 8.7 / 8.9 G, 95 MB | 8.8 / 9.1 G, 96 MB |
+
+Planning a pair costs about 0.02 G instructions more. The engine adds no Core ML model.
+
+**What to keep when changing the code** (each is where the saving comes from):
+- **Memory limit: 1.5 GB at any moment** (asked for by the owner on 2026-12-22). `Mix/ModelHolder.swift`:
+  every Core ML model goes through a `ModelHolder` and runs inside `use { }`. One model is in memory at
+  a time, and it is released after a quiet spell (beat model 5 s, stems 60 s). Any new
+  model must do the same. The stem model with the app peaks at 1.45 GB, so there is no room for a second one.
+  `StemSeparator.shared` and `BeatModel.shared` are light; the network loads on first use.
+- `StemSeparator.isInstalled` answers without loading. `prepareFirstUse()` replaces the warm-up at every
+  launch: it runs once per macOS and app version. The first GPU compile of either model takes
+  from 10 s to over a minute, and the other model waits for it.
+- `AudioDecode.stretch(file:from:to:)` decodes only the part a transition needs, bit-identical to the
+  whole song (`--stemtest` checks it). Don't go back to `stereo(file:)` for stretches.
+- `OpusDecoder.decode` returns its own buffer, valid until the next call: copy what you keep.
+- `AudioEngine.pump` joins packets into 0.2 s pieces and tops up about once a second, so the deck has
+  read 2 to 3 s ahead of what is heard (0.55 to 0.75 s in low-latency mode). `readPosition` is still exact.
+- `TrackAnalyzer.analyze` decodes once for both the measurements and the beat model.
+- The beat model ships in half precision and runs on the GPU: same analysis on 48 of 48 songs.
+- `LyricsView`: `PlaybackEvents` updates state only when a line, word or break begins or ends; words
+  under 1 s are system animations; lines fade by layer opacity, never by text colour (that one change
+  halved the instructions).
+- `LibraryStore` observes each field separately, skips songs that haven't changed and writes in the
+  background (`saveNow()` still returns with the file written). `ImageLoader` limits its cache by size.
+
+Test windows now stay behind every other window and never take focus (the owner's request); set
+`METROLIST_WINDOWTEST_FRONT=1` only with the owner's agreement.
+
+### Checks (2026-12-23)
+
+Passed: `--featuretest` (also on the packaged app), `--soundtest`, `--bitperfecttest`, `--blocktest`,
+`--videomixtest`, `--localtest --offline`, `--playnexttest`, `check_automixer_shape.py` (3,961 plans, no
+broken promise). `--videomixtest` fails when other suites run beside it; run it alone. On the rebuild
+before the engine: `--scrobbletest`, `--beatmodeltest`, `--stemtest`; `--karaoketest` has one failure, the
+8 s join, which v3.0 has too. Not run: the live suites (`--radiotest`, `--videoplayertest`), Device Connect,
+other kinds of Mac.
+
+## Status (2026-12-16, v3.0; published that day)
 
 Version 3.0 was built overnight on 2026-12-15/16 on branch `v3` (from `dev` at `d596911`). The
 owner committed it onto `dev` as `69379f8` and pushed it. The release fixes after that (card
@@ -713,14 +826,16 @@ Design notes for earlier work, in `docs/` (in git since 3.0):
 
 ## Open items
 
-Version 3.0, waiting on the owner:
-- Commit the changes made after `69379f8` on `dev` (card text, karaoke popover, larger equalizer
-  card, icons, welcome guide text and Sign In… button, clean-up, `.gitignore`, newly tracked docs,
-  `CLAUDE.md`, `skills/`), merge `dev` into `main`, tag `v3.0` and publish the release with
-  `docs/RELEASE_NOTES_v3.0.md` and `dist/Metrolist+.zip`. Rebuild `dist/` with
-  `Scripts/make-dist.sh` first if anything changes after 2026-12-16. The private drafts
-  (`docs/REDDIT_POST_DRAFT.md`, `SEO_NOTES.md`, `SOCIAL_POSTS.md`, `SUBREDDITS.md`) and
-  `docs/marketing/bezel/` are git-ignored and must stay out of the repository.
+Version 3.1, waiting on the owner:
+- Listen, above all to the seven approved pairs with a new plan, and say what is wrong. `strongMatch` sets
+  how often a transition goes deep into the songs; `opensStrongly` sets how often a drop goes first.
+- Publish it with `docs/PUBLISH_v3.1.md`. Private drafts (`docs/REDDIT_POST_DRAFT.md`, `SEO_NOTES.md`,
+  `SOCIAL_POSTS.md`, `SUBREDDITS.md`) and `docs/marketing/bezel/` are git-ignored and stay out.
+- More videos of Apple's AutoMix with the player on screen help most: 27 minutes gave 31 examples.
+- The AutoMix paper still describes version 2.0.
+- Not found on YouTube Music, so not used: nine of the 368 named songs (`transition_songs.py fetch` lists them).
+
+From version 3.0, still open:
 - Listen to karaoke and to AutoMix with the power change; try real local files (Atmos, RADWIMPS
   Hi-Res and Atmos copies).
 - The icon is design B (`Resources/AppIcon.icon`, compiled into the checked-in `Resources/Assets.car`
@@ -752,8 +867,11 @@ Version 3.0, waiting on the owner:
   plays through the deck, its bed folded to stereo), YouTube Music's own Recap in Wrapped (needs
   a signed-in account to check), the lyrics artwork bleed and the larger sing-along lyrics layout
   for karaoke, AutoMix loop/reverb/delay effects (proposal only).
-- Power: the full-screen player with lyrics still costs about 32 % CPU, almost all outside the
-  app's code (compositing).
+- Listen to and look at the efficient rebuild (2026-12-23): ordinary playback, gapless albums, a stem
+  transition, karaoke, and word-by-word lyrics while seeking and pausing.
+- If a next song that is still downloading has no audio ready at the exact moment the current one ends,
+  `AudioEngine.pump` can lose the mark that the next song has begun (seen in the code, older than the
+  rebuild, not fixed).
 
 Waiting on the owner (from 2.0):
 - On GitHub: upload `docs/images/social-preview-3.0.jpg`, set the Website field, pin the repository and

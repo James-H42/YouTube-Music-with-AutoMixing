@@ -56,7 +56,10 @@ github.com, and the checkpoints download from cloud.cp.jku.at on first use.
      `alias` nodes removed, is what converts cleanly.
    - Constant folding must skip large tensors (`skip_const_by_size`), or the rotary-position
      tables are expanded into about 1 GB of weights.
-   - fp32 is used: fp16 converts and matches, but ran 5× slower on the tested Mac.
+   - fp16 is used since 2026-12-23 (the default), on the GPU: 0.11 s per 30 s chunk and a 1 GB peak,
+     against 0.2 s and 1.8 GB for fp32 on the GPU, or 0.75 s and 1.35 GB as the app ran it before.
+     Don't let Core ML use the Neural Engine for it: that is the case that ran 5× slower, and
+     compiling for it took 50 s and 5 GB.
 5. **Check the app matches Python.** `.venv/bin/python silver.py data/wav-parity data/small0 --checkpoint small0`,
    then in the root `METROLIST_HOME=… .build/release/Metrolist --beatmodeltest Tools/ml/data/small0`
    (PASS needs beat and bar-line F ≥ 0.99 at ±25 ms; on 2026-11-22 it was 1.000 on six songs,
@@ -99,6 +102,46 @@ sandbox):
 - `stems_probe.py OUT --homes … --pairs …` stores per-beat stem levels and vocal segments.
   `vocal_check.py` compares the planner's vocal guess with them.
 
+## Transition data set (2026-12-22, for the new engine)
+
+`transition_dataset.py` turns a list of YouTube videos into labelled clips of song transitions. Its
+docstring describes the list format, the method and every output. Everything it writes is in the
+git-ignored `data/transitions/`; the owner's list is `data/transitions/videos.txt`.
+
+```sh
+.venv/bin/python transition_dataset.py run data/transitions/videos.txt   # download, find, cut, label
+.venv-stems/bin/python transition_dataset.py stems                       # how each stem changes hands
+```
+
+- Finished videos are skipped, so run it again after adding to the list. `--rescan` starts over.
+- "HTTP Error 403" on longer videos means yt-dlp is out of date. In the sandbox, pip needs
+  `--use-deprecated=legacy-certs`.
+- The detector is `song_space.npz` and `change_net.npz`, made by `test_transition_dataset.py`
+  (`learn`, `make`, `train`) from the app's test libraries, and tested on songs used for neither.
+- Songs the re-test needs that were missing from the libraries are in `data/libraries/retest/Media`.
+
+**How well it finds transitions** (2026-12-23, songs used for neither training step):
+
+| Test | Result |
+|---|---|
+| Made-up videos (15, 67 min: compilations, Shorts, reactions) | 106 of 109 overlaps found; 68 marked "train", 37 "review", 1 wrongly rejected |
+| Moments wrongly kept in those videos | 14, of which 1 as "train" |
+| Overlap start and end | typically 0.6 to 1.4 s off; 90 % within 4 s |
+| Hard cuts and pauses | none marked "train"; cuts that keep the beat go to "review" |
+| 14 whole songs, 55 min | 6 false blends, 2 of them confident |
+| Kanye's Soul Mix Show against its tracklist (`mix-albums.tsv`) | a change within 8 s of all 22 track changes, 42 found (random times: 9 of 22, at most 13) |
+| Stem hand-overs at known times | 12 fresh mixes: timed in 36 of 48 stems, typically 0.08 s off, 29 within 0.5 s; of the 19 with "clear" at 0.75 or more, 15 |
+
+The rules and the network were adjusted while looking at made-up videos from these test songs (other
+random seeds), so expect a little less on new material. The talking in them is macOS speech.
+Nobody has listened to the clips.
+
+**The owner's list** (35 videos, 3 h 17 min; 2 more are private): 169 changes,
+35 "train" (33 different), 101 "review", 33 "reject". 11 of the 33 are the DJ set. Reaction videos
+give few clear clips. The same reposted transition was recognised in three videos.
+
+Clips don't say which songs they are made of. `transition_songs.py` (below) does that part.
+
 ## Rules for changing the model
 
 - Report results per style group (`Tools/groundtruth/groups.csv`); no group may get worse.
@@ -106,3 +149,24 @@ sandbox):
 - Fine-tuning (not done yet) must mix data from every group and keep the model close to the
   stock one on Western music (distillation), and ship only if every group's held-out score
   is at least the stock model's.
+
+## The engine of version 3.1
+
+1. `named_transitions.tsv` lists the songs of each video, read from its picture, title, tracklist or comments.
+2. `transition_songs.py fetch` downloads the full songs. `align [VIDEO ...]` finds where they play in the
+   videos, even at another speed, and writes `data/transitions/aligned.jsonl` (places, speeds, level per
+   range). `measure` repeats only the levels. True songs score 0.4 to 0.97, wrong ones at most 0.37 (`null`).
+   A song made of loops can match a later repeat; `first_time` prefers its start when that fits as well.
+3. Analyse the songs with the app in a test home (`--mixaudit --pairs-file`; the analyses made so far are in
+   `data/transitions/analysis`). Then run `Tools/automix/build.sh`
+   and `/tmp/claude/automix features HOME PAIRS FEATURES.json`.
+4. `train_automixer.py FEATURES.json PAIRS [OLD-ENGINE.tsv] [--list] [--write]` trains the two styles (45 blends,
+   28 drops) and tests them on held-out songs. With `--write` it replaces
+   `Sources/Metrolist/Mix/AutoMixerWeights.swift`.
+5. `automix plan HOME PAIRS --stems > PLANS.json`, then `check_automixer_shape.py HOME PLANS.json` (what every
+   plan must keep) and `check_automixer.py` (do the kicks fall together). Apple's own transitions score 39 % on
+   the kick check and the engine 46 to 54 % on the same songs. Use it to compare engines, not as a pass mark.
+
+Results are in `docs/PROJECT_GUIDE.md`. Plain player crossfades (from the end of one song into the start of
+the next) are left out of training, because nobody chose the place. Remixes in a DJ set rarely match the
+original recordings: a 100-minute anime set gave 2 transitions, a 74-minute vinyl set 11.

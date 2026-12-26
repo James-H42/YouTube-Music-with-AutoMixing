@@ -82,6 +82,8 @@ final class MixEngine: @unchecked Sendable {
 
     var currentTime: Double { activeDeck.currentTime }
     var duration: Double { activeDeck.duration }
+    /// The playing song's speed: 1 except around a transition.
+    var rate: Double { activeDeck.canStretch ? Double(activeDeck.rate) : 1 }
 
     var volume: Float {
         get { decks[0].volume }
@@ -198,9 +200,9 @@ final class MixEngine: @unchecked Sendable {
     /// Counts stem requests; only the latest one's stems are applied (a plan moved to a later
     /// mix point keeps its id but needs another stretch).
     private var stemJob = 0
-    /// Which deck had its stems in place before the plan's overlap began. A side without them
+    /// The plan whose stems, on both sides, were in place before its overlap began. Any other plan
     /// swaps its bass on the EQ instead (`withoutStems`).
-    private var stemsInPlace: (plan: UUID, outgoing: Bool, incoming: Bool)?
+    private var stemsInPlace: UUID?
     /// Loudness normalisation of the cued track, for cueing it again with its stems.
     private var pendingNormalize = true
 
@@ -213,15 +215,41 @@ final class MixEngine: @unchecked Sendable {
         return plan
     }
 
+    /// Whether stems that have just been separated may still be used: both sides or neither, decided
+    /// before the playing deck has read into the overlap and with time to cue the next song again.
+    /// Later than that the whole transition plays its EQ version; it never changes on the way.
+    static func stemsInTime(readUpTo: Double, playedUpTo: Double, rate: Double, outStart: Double) -> Bool {
+        readUpTo <= outStart && (outStart - playedUpTo) / max(0.5, rate) >= 1.5
+    }
+
+    /// Who sings when, in a plan with a swap (progress through the overlap). The old voice is gone at
+    /// the swap at the latest; a word it is in the middle of there may end within the next beat if the
+    /// new voice is still silent. The new voice comes in once the old one has finished, and from the
+    /// start if the old one is silent.
+    static func vocalLanes(singingA: [ClosedRange<Double>], singingB: [ClosedRange<Double>], swap: Double, beats: Int) -> (old: MixCurve, new: MixCurve) {
+        let beat = 1 / Double(max(1, beats))
+        let before = singingA.filter { $0.upperBound > 0 && $0.lowerBound < swap }
+        let lastWord = before.map(\.upperBound).max() ?? 0
+        let newSingsAtSwap = singingB.contains { $0.lowerBound < swap + beat && $0.upperBound > swap }
+        let grace = lastWord > swap && lastWord <= swap + beat && !newSingsAtSwap
+        let end = min(1, grace ? swap + beat : swap)
+        let old = MixCurve([(0, 1), (max(0, end - beat / 2), 1), (end, 0), (1, 0)])
+        // Before the swap the new voice may come in only where the old one has nothing left to sing.
+        let from = min(swap, max(0, lastWord))
+        // It rises after the old one's last word, or, at the swap, while the old one is cut.
+        let rise = lastWord < swap ? min(from + beat / 4, 1) : from
+        let new = lastWord <= 0 ? MixCurve.constant(1) : MixCurve([(0, 0), (max(0, rise - beat / 4), 0), (rise, 1), (1, 1)])
+        return (old, new)
+    }
+
     /// Whether a plan has stem moves for the engine to make.
     static func usesStems(_ plan: MixPlan) -> Bool {
-        plan.sync && plan.loop == nil && ((plan.outgoingStems.map { !$0.isNeutral } ?? false) || (plan.incomingStems.map { !$0.isNeutral } ?? false))
+        (plan.sync || plan.swap != nil) && plan.loop == nil && ((plan.outgoingStems.map { !$0.isNeutral } ?? false) || (plan.incomingStems.map { !$0.isNeutral } ?? false))
     }
 
     /// The stretches of the two songs an overlap covers, half a second wider on each side.
     static func stemStretches(_ plan: MixPlan) -> (outgoing: (start: Double, end: Double), incoming: (start: Double, end: Double)) {
-        let spanA = Double(plan.beats) * plan.periodA
-        let spanB = Double(plan.beats) * plan.periodB
+        let (spanA, spanB) = plan.span(glide: true)
         return ((plan.outStart - 0.5, plan.outStart + spanA + 0.5), (max(0, plan.inPoint - 0.5), plan.inPoint + spanB + 0.5))
     }
 
@@ -287,10 +315,8 @@ final class MixEngine: @unchecked Sendable {
 
     /// Separates the two stretches the overlap covers (or takes them from the cache) and hands
     /// each deck its stems with the plan's gains. The incoming deck is cued again from its entry
-    /// point so its first buffers are read with the stems in place. Stems that arrive after the
-    /// overlap has begun still take the outgoing vocals out from where they can (faded in, so
-    /// nothing jumps); the bass swap is then made with the EQ (`watchForMixPoint`). Without the
-    /// model, or if separating fails, the songs play whole.
+    /// point so its first buffers are read with the stems in place. Both sides get their stems in
+    /// time or neither does (`stemsInTime`); without them the plan's EQ version plays.
     private func prepareStems(plan: MixPlan, from outgoingIndex: Int, to incomingIndex: Int, upcoming: OpenedMedia, normalize: Bool) {
         guard StemSeparator.isInstalled else { return }
         stemJob += 1
@@ -306,8 +332,7 @@ final class MixEngine: @unchecked Sendable {
             let started = Date()
             let cached = (current.map { StemSeparator.isCached(file: $0.url, from: stretches.outgoing.start, to: stretches.outgoing.end) } ?? true)
                 && (next.map { StemSeparator.isCached(file: $0.url, from: stretches.incoming.start, to: stretches.incoming.end) } ?? true)
-            let spanA = Double(plan.beats) * plan.periodA
-            let spanB = Double(plan.beats) * plan.periodB
+            let (spanA, spanB) = plan.span(glide: true)
             let outgoingStems = plan.outgoingStems.flatMap { lanes -> StemSeparator.Stems? in
                 guard !lanes.isNeutral, let current else { return nil }
                 return separator.separate(file: current.url, from: stretches.outgoing.start, to: stretches.outgoing.end)
@@ -320,48 +345,51 @@ final class MixEngine: @unchecked Sendable {
             // Not in a lyric match, where the shared words are the point.
             var vocalNote = ""
             var outgoingLanes = plan.outgoingStems
+            var incomingLanes = plan.incomingStems
             if let a = outgoingStems, let b = incomingStems, plan.reason != .lyrics {
                 let singingA = StemSeparator.singing(in: a).map { (($0.lowerBound - plan.outStart) / spanA) ... (($0.upperBound - plan.outStart) / spanA) }
                 let singingB = StemSeparator.singing(in: b).map { (($0.lowerBound - plan.inPoint) / spanB) ... (($0.upperBound - plan.inPoint) / spanB) }
-                let decision = Self.vocalHandOver(singingA: singingA, singingB: singingB, beats: plan.beats, span: spanA)
-                outgoingLanes?.vocals = decision.curve ?? .constant(1)
-                let cut = decision.curve.flatMap { curve in curve.points.first { $0.y < 0.001 }?.x }
-                vocalNote = String(format: ", both sing for %.1f s so the outgoing vocals %@", decision.together,
-                                   cut.map { String(format: "step aside by %.0f %% of the overlap", $0 * 100) } ?? "stay")
+                if let swap = plan.swap {
+                    let voices = Self.vocalLanes(singingA: singingA, singingB: singingB, swap: swap, beats: plan.beats)
+                    outgoingLanes?.vocals = voices.old
+                    incomingLanes?.vocals = voices.new
+                    let enters = voices.new.isConstant ? 0 : voices.new.points.first { $0.y > 0.999 }?.x ?? swap
+                    vocalNote = String(format: ", the new voice may enter at %.0f %% of the overlap, the swap is at %.0f %%", enters * 100, swap * 100)
+                } else {
+                    let decision = Self.vocalHandOver(singingA: singingA, singingB: singingB, beats: plan.beats, span: spanA)
+                    outgoingLanes?.vocals = decision.curve ?? .constant(1)
+                    let cut = decision.curve.flatMap { curve in curve.points.first { $0.y < 0.001 }?.x }
+                    vocalNote = String(format: ", both sing for %.1f s so the outgoing vocals %@", decision.together,
+                                       cut.map { String(format: "step aside by %.0f %% of the overlap", $0 * 100) } ?? "stay")
+                }
             }
             let seconds = Date().timeIntervalSince(started)
             queue.async { [self] in
                 guard stemJob == job else { return }
-                let stillPending = pending?.plan.id == plan.id
-                let running = transition?.plan.id == plan.id
-                guard stillPending || running else { return }
-                var outgoingSet = false
-                var incomingSet = false
-                var lateNote = ""
-                if let stems = outgoingStems, var lanes = outgoingLanes, let current {
-                    // Once the overlap has begun only the vocals are still changed: the bass
-                    // already swaps on the EQ.
-                    if running { lanes = StemLanes(vocals: lanes.vocals) }
-                    if !lanes.isNeutral {
-                        let readFrom = outgoingDeck.readPosition
-                        if readFrom > plan.outStart {
-                            lateNote = String(format: "; the playing song had been read %.1f s into the overlap, so its stem moves start from there", readFrom - plan.outStart)
-                        }
-                        let gains = Self.stemGains(lanes, start: plan.outStart, span: spanA, beats: plan.beats, readFrom: readFrom)
-                        outgoingDeck.setStemMix(AudioEngine.StemMix(videoId: current.videoId, stems: stems, gains: gains))
-                        outgoingSet = true
-                    }
+                guard pending?.plan.id == plan.id else {
+                    if transition?.plan.id == plan.id { MixLog.write(String(format: "stems took %.1f s, too late for this transition; it plays without them", seconds)) }
+                    return
                 }
-                if let stems = incomingStems, let lanes = plan.incomingStems, let next, stillPending {
+                let wantsOutgoing = plan.outgoingStems.map { !$0.isNeutral } ?? false
+                let wantsIncoming = plan.incomingStems.map { !$0.isNeutral } ?? false
+                let complete = (!wantsOutgoing || outgoingStems != nil) && (!wantsIncoming || incomingStems != nil)
+                let inTime = Self.stemsInTime(readUpTo: outgoingDeck.readPosition, playedUpTo: outgoingDeck.currentTime,
+                                              rate: Double(outgoingDeck.rate), outStart: plan.outStart)
+                guard complete, inTime else {
+                    MixLog.write(String(format: "stems %@ after %.1f s; this transition plays without them", complete ? "came too late" : "incomplete", seconds))
+                    return
+                }
+                if let stems = outgoingStems, let lanes = outgoingLanes, let current {
+                    let gains = Self.stemGains(lanes, start: plan.outStart, span: spanA, beats: plan.beats, readFrom: -.infinity)
+                    outgoingDeck.setStemMix(AudioEngine.StemMix(videoId: current.videoId, stems: stems, gains: gains))
+                }
+                if let stems = incomingStems, let lanes = incomingLanes, let next {
                     let gains = Self.stemGains(lanes, start: plan.inPoint, span: spanB, beats: plan.beats, readFrom: -.infinity)
                     incomingDeck.setStemMix(AudioEngine.StemMix(videoId: next.videoId, stems: stems, gains: gains))
                     incomingDeck.load(upcoming, startAt: plan.inPoint, autoplay: false, normalize: normalize)
-                    incomingSet = true
                 }
-                if stillPending { stemsInPlace = (plan.id, outgoingSet, incomingSet) }
-                MixLog.write(String(format: "stems ready in %.1f s%@: outgoing %@, incoming %@%@%@%@", seconds, cached ? " (separated ahead)" : "",
-                                    outgoingStems == nil ? "whole" : "separated", incomingStems == nil ? "whole" : "separated", vocalNote, lateNote,
-                                    stillPending ? "" : " (late: the overlap had begun, so only the outgoing vocals change, from where they could)"))
+                stemsInPlace = plan.id
+                MixLog.write(String(format: "stems ready in %.1f s%@%@", seconds, cached ? " (separated ahead)" : "", vocalNote))
             }
         }
     }
@@ -541,10 +569,9 @@ final class MixEngine: @unchecked Sendable {
         }
         settle = nil
         if Self.usesStems(plan) {
-            let inPlace = stemsInPlace?.plan == plan.id ? stemsInPlace : nil
-            if inPlace?.outgoing != true || inPlace?.incoming != true {
-                plan = Self.withoutStems(plan, outgoing: inPlace?.outgoing == true, incoming: inPlace?.incoming == true)
-                MixLog.write("stems not in place when the overlap began (outgoing \(inPlace?.outgoing == true ? "ready" : "not ready"), incoming \(inPlace?.incoming == true ? "ready" : "not ready")): the bass swap is made with the EQ")
+            if stemsInPlace != plan.id {
+                plan = Self.withoutStems(plan, outgoing: false, incoming: false)
+                MixLog.write("no stems for this transition: it plays its EQ version from start to end")
             }
         }
         let echoTime = plan.periodA * 0.75
@@ -596,8 +623,8 @@ final class MixEngine: @unchecked Sendable {
         let activity = Activity(plan: plan, progress: min(1, progress))
         DispatchQueue.main.async { self.onActivity?(activity) }
 
-        if progress >= 0.5, !running.handedOver {
-            // From the midpoint the new track is the one the player shows and controls.
+        if progress >= plan.swap ?? 0.5, !running.handedOver {
+            // From the swap (or the midpoint) the new track is the one the player shows and controls.
             transition?.handedOver = true
             lock.withLock { activeIndex = running.to }
             let videoId = running.media.videoId
