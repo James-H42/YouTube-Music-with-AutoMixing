@@ -11,7 +11,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 
 UNIVERSAL=false
-VERSION="3.0"
+VERSION="3.1"
 for argument in "$@"; do
   if [[ "$argument" == "--universal" ]]; then UNIVERSAL=true; else VERSION="$argument"; fi
 done

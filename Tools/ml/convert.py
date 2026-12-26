@@ -53,7 +53,7 @@ def main() -> None:
     parser = argparse.ArgumentParser()
     parser.add_argument("--checkpoint", default="small0")
     parser.add_argument("--out", default="../../Models")
-    parser.add_argument("--precision", default="float32", choices=["float32", "float16"])
+    parser.add_argument("--precision", default="float16", choices=["float32", "float16"])
     args = parser.parse_args()
     out = pathlib.Path(args.out)
     out.mkdir(parents=True, exist_ok=True)

@@ -248,6 +248,9 @@ struct MixPlan: Codable, Equatable, Identifiable {
     /// outgoing song's vocals stepping aside, bass and drums handed over. Nil plays whole songs.
     var outgoingStems: StemLanes?
     var incomingStems: StemLanes?
+    /// How far through the overlap the bass changes hands, in plans of `AutoMixer`. From there on
+    /// the new song is the one that counts: the old singer is gone and the player shows the new song.
+    var swap: Double?
     var loop: MixLoop?
     var reason: MixReason = .structure
     /// Short description for the interface, e.g. "Blend · 8 bars".
@@ -352,6 +355,7 @@ struct MixPlan: Codable, Equatable, Identifiable {
         hasher.combine(outgoingPitch)
         hasher.combine(outgoingRate)
         hasher.combine(approach)
+        hasher.combine(swap)
         hasher.combine(loop?.start)
         hasher.combine(loop?.length)
         for curve in [tempo] + MixLane.allCases.flatMap({ [outgoing[$0], incoming[$0]] }) {

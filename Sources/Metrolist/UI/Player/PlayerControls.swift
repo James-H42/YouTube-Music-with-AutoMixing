@@ -6,6 +6,15 @@ struct Scrubber: View {
     var showsTimes = true
     @Environment(AppModel.self) private var model
     @ViewState private var dragging: Double?
+    @ViewState private var width: CGFloat = 0
+
+    /// The position in steps of one point of the slider: a smaller move can't be told apart, but
+    /// would have the slider laid out and drawn again four times a second.
+    private func stepped(_ position: Double, of length: Double) -> Double {
+        guard width > 1 else { return position }
+        let step = length / Double(width)
+        return (position / step).rounded(.down) * step
+    }
 
     var body: some View {
         let _ = Diagnostics.hit("Scrubber")
@@ -17,18 +26,15 @@ struct Scrubber: View {
                 Text(formatDuration(value))
                     .frame(width: 40, alignment: .trailing)
             }
-            Slider(
-                value: Binding(get: { value }, set: { dragging = $0 }),
-                in: 0 ... length
-            ) { editing in
-                if !editing, let target = dragging {
-                    player.seek(to: target)
-                    dragging = nil
-                }
+            SeekSlider(value: dragging ?? stepped(value, of: length), length: length, enabled: player.currentSong != nil) {
+                dragging = $0
+            } finished: {
+                guard let target = dragging else { return }
+                player.seek(to: target)
+                dragging = nil
             }
-            .controlSize(.small)
-            .disabled(player.currentSong == nil)
-            .accessibilityLabel("Playback position")
+            .equatable()
+            .onGeometryChange(for: CGFloat.self) { $0.size.width } action: { width = $0 }
             if showsTimes {
                 Text(formatDuration(player.duration))
                     .frame(width: 40, alignment: .leading)
@@ -37,6 +43,26 @@ struct Scrubber: View {
         .font(.caption)
         .monospacedDigit()
         .foregroundStyle(.secondary)
+    }
+}
+
+/// The scrubber's slider, drawn again only when what it shows changes.
+private struct SeekSlider: View, Equatable {
+    let value: Double
+    let length: Double
+    let enabled: Bool
+    let moved: (Double) -> Void
+    let finished: () -> Void
+
+    static func == (a: Self, b: Self) -> Bool { a.value == b.value && a.length == b.length && a.enabled == b.enabled }
+
+    var body: some View {
+        Slider(value: Binding(get: { value }, set: { moved($0) }), in: 0 ... length) { editing in
+            if !editing { finished() }
+        }
+        .controlSize(.small)
+        .disabled(!enabled)
+        .accessibilityLabel("Playback position")
     }
 }
 

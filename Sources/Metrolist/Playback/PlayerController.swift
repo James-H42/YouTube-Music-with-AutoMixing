@@ -196,9 +196,8 @@ final class PlayerController {
         self.settings = settings
         volume = settings.volume
         engine.volume = Float(settings.volume)
-        // Core ML compiles the stem model for the GPU on first use (about 20 s); do that now so
-        // the first transition has its stems in time. Not while bit-perfect output pauses AutoMix.
-        if settings.mixes, settings.mixStems { StemSeparator.warmUp() }
+        // Not while bit-perfect output pauses AutoMix.
+        if settings.mixes, settings.mixStems { StemSeparator.prepareFirstUse() }
 
         engine.onStatus = { [weak self] status in
             MainActor.assumeIsolated { self?.handle(status) }
@@ -265,7 +264,7 @@ final class PlayerController {
     /// Whether any of the app's windows (main, Mini Player, menu bar player) is on screen.
     /// While none is, the shown position is updated once a second rather than four times,
     /// which is all SwiftUI redraws for; playback, mixing and scrobbling go by the same tick.
-    private var anyWindowOnScreen: Bool {
+    var anyWindowOnScreen: Bool {
         // No application in command-line checks: keep the full cadence there.
         guard let app = NSApp as NSApplication? else { return true }
         return app.windows.contains { $0.isVisible && $0.occlusionState.contains(.visible) }
@@ -280,6 +279,7 @@ final class PlayerController {
 
     /// Frame-accurate playback position, compensated for output latency.
     var currentTime: Double { needsLoad ? resumePosition : engine.currentTime }
+    var playbackRate: Double { max(0.5, engine.rate) }
 
     var isBuffering: Bool { isPlaying && (status == .loading || status == .buffering) }
 

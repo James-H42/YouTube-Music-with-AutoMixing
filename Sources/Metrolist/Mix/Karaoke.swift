@@ -65,7 +65,7 @@ final class Karaoke {
     /// window of vocals around the play head.
     func update(song: Song?, file: URL?, position: Double, bitPerfect: Bool) {
         guard isOn else { return }
-        unavailable = Self.reason(song: song, bitPerfect: bitPerfect, hasModel: StemSeparator.shared != nil)
+        unavailable = Self.reason(song: song, bitPerfect: bitPerfect, hasModel: StemSeparator.isInstalled)
         guard unavailable == nil, let song, let file else {
             if songId != nil { stop() }
             return
@@ -139,33 +139,15 @@ final class Karaoke {
     /// One segment's vocals, starting `overlap` seconds early (except the first), so that
     /// consecutive segments can be crossfaded.
     nonisolated static func separateSegment(file: URL, index: Int) -> (vocals: [[Float]], rate: Double)? {
-        guard let separator = StemSeparator.shared, let decoded = decodedSong(file) else { return nil }
+        guard let separator = StemSeparator.shared else { return nil }
         let start = max(0, Double(index) * segment - (index > 0 ? overlap : 0))
         let end = Double(index + 1) * segment
-        let first = max(0, Int(((start - decoded.offset) * decoded.rate).rounded()))
-        let last = min(decoded.left.count, Int(((end - decoded.offset) * decoded.rate).rounded()))
-        guard last - first > Int(decoded.rate) else { return nil }
-        guard let stems = separator.separate(left: Array(decoded.left[first ..< last]), right: Array(decoded.right[first ..< last]),
-                                             rate: decoded.rate, start: Double(first) / decoded.rate + decoded.offset),
+        guard let piece = AudioDecode.stretch(file: file, from: start, to: end),
+              let stems = separator.separate(left: piece.left, right: piece.right, rate: piece.rate, start: piece.start),
               let vocals = stems.audio.last else { return nil }
         // Pad the front of a segment that began before the file's first frame.
-        let actual = Double(first) / decoded.rate + decoded.offset
-        let lead = Int(((actual - start) * decoded.rate).rounded())
-        return (lead > 0 ? vocals.map { Array(repeating: 0, count: lead) + $0 } : vocals, decoded.rate)
-    }
-
-    nonisolated(unsafe) private static var decoded: (file: URL, audio: (left: [Float], right: [Float], rate: Double, offset: Double))?
-    nonisolated private static let decodeLock = NSLock()
-
-    /// The playing song decoded once, not once per segment (decoding a whole song took about
-    /// as long as separating a segment). Only the latest song is kept.
-    nonisolated static func decodedSong(_ file: URL) -> (left: [Float], right: [Float], rate: Double, offset: Double)? {
-        decodeLock.lock()
-        defer { decodeLock.unlock() }
-        if let decoded, decoded.file == file { return decoded.audio }
-        guard let audio = AudioDecode.stereo(file: file) else { return nil }
-        decoded = (file, audio)
-        return audio
+        let lead = Int(((piece.start - start) * piece.rate).rounded())
+        return (lead > 0 ? vocals.map { Array(repeating: 0, count: lead) + $0 } : vocals, piece.rate)
     }
 
     /// Joins segments into one stretch starting at the first segment's own start, crossfading

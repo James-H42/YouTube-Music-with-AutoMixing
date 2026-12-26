@@ -9,6 +9,8 @@ private enum PCMRead {
 
 private protocol PCMReader: AnyObject {
     var format: AVAudioFormat { get }
+    /// True when `read` hands out the same buffer again and again, so its audio must be copied.
+    var sharesBuffers: Bool { get }
     var duration: Double? { get }
     func seek(to seconds: Double)
     func read() -> PCMRead
@@ -17,6 +19,7 @@ private protocol PCMReader: AnyObject {
 /// Streams Opus out of a (possibly still downloading) WebM file.
 private final class OpusReader: PCMReader {
     let format = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2)!
+    let sharesBuffers = true
     private let demuxer: WebMDemuxer
     private var decoder: OpusDecoder?
     private var pendingSeek: Double?
@@ -144,6 +147,7 @@ extension OpusReader {
 private final class FileReader: PCMReader {
     private let file: AVAudioFile
     let format: AVAudioFormat
+    let sharesBuffers = false
 
     init?(url: URL) {
         guard let file = try? AVAudioFile(forReading: url) else { return nil }
@@ -160,7 +164,7 @@ private final class FileReader: PCMReader {
     func read() -> PCMRead {
         let time = Double(file.framePosition) / format.sampleRate
         guard file.framePosition < file.length,
-              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 8_192),
+              let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(max(8_192, format.sampleRate * 0.2))),
               (try? file.read(into: buffer)) != nil, buffer.frameLength > 0
         else { return .end }
         return .buffer(buffer, time: time)
@@ -232,6 +236,15 @@ final class AudioEngine: @unchecked Sendable {
     /// Karaoke: keep only 0.75 s of audio queued rather than 3 s, so turning the vocals down
     /// (or back up) is heard within a second.
     private var lowLatency = false
+
+    /// How much audio is kept queued ahead of the play head, in seconds.
+    private var queueAhead: Double { lowLatency ? 0.75 : 3 }
+    /// Audio is topped up once this much of it has been played, not after every packet: the
+    /// processor then wakes about once a second for a run of packets instead of 50 times.
+    private var refillAfter: Double { lowLatency ? 0.15 : 1 }
+    /// Packets (20 ms each) are joined into pieces of this length for the player node, which has
+    /// a fixed cost per piece.
+    private var pieceLength: Double { lowLatency ? 0.06 : 0.2 }
 
     func setLowLatency(_ on: Bool) {
         queue.async { self.lowLatency = on }
@@ -635,7 +648,17 @@ final class AudioEngine: @unchecked Sendable {
         }
         guard reader != nil else { return }
 
-        let target = Int64(sampleRate * (lowLatency ? 0.75 : 3))
+        let target = Int64(sampleRate * queueAhead)
+        let piece = AVAudioFrameCount(sampleRate * pieceLength)
+        /// Audio read but not yet given to the node, and whether the next track starts with it.
+        var gathered: AVAudioPCMBuffer?
+        var gatheredStartsNext = false
+        func flush() {
+            guard let buffer = gathered else { return }
+            gathered = nil
+            schedule(buffer, startsNextTrack: gatheredStartsNext)
+            gatheredStartsNext = false
+        }
         var starved = false
         var startsNextTrack = false
         while queuedFrames < target, !reachedEnd, !starved, let reader {
@@ -667,21 +690,17 @@ final class AudioEngine: @unchecked Sendable {
                     }
                 }
                 queuedFrames += frames
-                let boundaryFrames = lock.withLock { () -> Int64 in
-                    let before = scheduledFrames
-                    scheduledFrames += frames
-                    return before
-                }
-                let scheduledGeneration = generation
-                let marksTransition = startsNextTrack
-                startsNextTrack = false
-                node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
-                    self?.queue.async {
-                        guard let self, scheduledGeneration == self.generation else { return }
-                        self.queuedFrames -= frames
-                        if marksTransition { self.completeTransition(boundary: boundaryFrames) }
-                        self.pump()
+                if reader.sharesBuffers {
+                    if let waiting = gathered, waiting.frameLength + buffer.frameLength > waiting.frameCapacity { flush() }
+                    if gathered == nil {
+                        gathered = AVAudioPCMBuffer(pcmFormat: buffer.format, frameCapacity: max(piece, buffer.frameLength))
+                        gatheredStartsNext = startsNextTrack
+                        startsNextTrack = false
                     }
+                    if let gathered { Self.append(buffer, to: gathered) }
+                } else {
+                    schedule(buffer, startsNextTrack: startsNextTrack)
+                    startsNextTrack = false
                 }
             case .needMoreData:
                 starved = true
@@ -695,6 +714,7 @@ final class AudioEngine: @unchecked Sendable {
                    let following = makeReader(for: upcoming, reportFailure: false),
                    following.format.sampleRate == reader.format.sampleRate,
                    following.format.channelCount == reader.format.channelCount {
+                    flush()
                     previous = (media, reader)
                     if let observer { media.download?.removeObserver(observer) }
                     observer = nextObserver
@@ -709,10 +729,40 @@ final class AudioEngine: @unchecked Sendable {
                 }
             }
         }
+        flush()
         if previous == nil, let length = reader?.duration, length > 0 {
             lock.withLock { knownDuration = length }
         }
         updatePlayback()
+    }
+
+    /// Gives the node a piece of audio already counted in `queuedFrames`.
+    private func schedule(_ buffer: AVAudioPCMBuffer, startsNextTrack: Bool) {
+        let frames = Int64(buffer.frameLength)
+        let boundary = lock.withLock { () -> Int64 in
+            let before = scheduledFrames
+            scheduledFrames += frames
+            return before
+        }
+        let scheduledGeneration = generation
+        node.scheduleBuffer(buffer, completionCallbackType: .dataPlayedBack) { [weak self] _ in
+            self?.queue.async {
+                guard let self, scheduledGeneration == self.generation else { return }
+                self.queuedFrames -= frames
+                if startsNextTrack { self.completeTransition(boundary: boundary) }
+                // At the end of a song every piece counts: the last one ends it.
+                if self.reachedEnd || self.queuedFrames <= Int64(self.sampleRate * (self.queueAhead - self.refillAfter)) { self.pump() }
+            }
+        }
+    }
+
+    /// Adds a buffer's audio to the end of another of the same format, which has room for it.
+    private static func append(_ buffer: AVAudioPCMBuffer, to target: AVAudioPCMBuffer) {
+        guard let source = buffer.floatChannelData, let destination = target.floatChannelData else { return }
+        for channel in 0 ..< Int(target.format.channelCount) {
+            memcpy(destination[channel] + Int(target.frameLength), source[channel], Int(buffer.frameLength) * MemoryLayout<Float>.size)
+        }
+        target.frameLength += buffer.frameLength
     }
 
     /// The first buffer of the next track has reached the output: re-base the clock on it.

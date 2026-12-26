@@ -100,7 +100,7 @@ Metrolist+ streams songs, albums and music videos from YouTube Music with no ads
 
 ### AutoMix
 
-AutoMix replaces the fixed crossfade with a transition planned for each pair of songs. On your Mac, it learns each track's tempo, beats, key, harmony and sections. Then it chooses where and how to hand over. It might blend on matched beats between phrases, switch on a line both songs sing, or play into the record the next song samples at its real speed. With the stem model, it splits vocals, drums and bass so the singers don't overlap. Hold the AutoMix button to see why it chose each plan, and change it. AutoMix is off until you turn it on.
+AutoMix replaces the fixed crossfade with a transition planned for each pair of songs. On your Mac, it learns each track's tempo, beats, key, harmony and sections. Then it chooses where and how to hand over. It might blend on matched beats, start the next song on its first beat as a DJ would, switch on a line both songs sing, or play into the record the next song samples at its real speed. With the stem model, it splits vocals, drums and bass so the singers don't overlap. Hold the AutoMix button to see why it chose each plan, and change it. AutoMix is off until you turn it on.
 
 <table>
   <tr>
@@ -150,18 +150,18 @@ The download includes both machine-learning models. Then, if you like, sign in f
 
 AutoMix plans each transition instead of fading by a fixed number of seconds. It analyses every song once, on your Mac, for its tempo, beats, bars, key, harmony, sections and vocals. For each pair of songs it then picks one of these transitions.
 
-- A **blend** with the beats matched, placed between phrases.
+- A **blend** with the beats matched. The next song's highs come in first, then its middle, and the bass changes hands on a bar line.
+- A **drop**, which starts the next song on its first beat at full level while the playing one rings out for a bar. It needs no matching tempos.
 - A **lyric match**, which hands over on a line both songs sing.
 - A **sound match**, which dissolves between passages that sound alike.
 - A **sample match**, which plays into the record the next song samples at its real speed and pitch. Good Life uses P.Y.T. at 67 % speed.
-- A **tempo match** for songs up to 20 % apart, or a **tempo ramp** for songs 12 to 20 % apart when nothing lines up.
-- A **fade** when nothing lines up.
+- A **fade** when a song has no clear beat.
 
-The playing song moves to the next song's tempo and key before the overlap, the way a DJ sets the pitch fader. With the stem model installed, AutoMix splits both songs into vocals, drums, bass and the rest, so one singer stops before the other starts and the basslines swap halfway. It also re-orders the songs Autoplay lines up, with weights taken from 501 transitions in 28 DJ-made sequences.
+The blends and drops come from an engine trained on 173 transitions by Apple Music's AutoMix, Spotify users and DJs. In a blend the playing song bends to the next song's tempo, by up to 18 %. With the stem model installed, AutoMix splits both songs into vocals, drums, bass and the rest, so one singer stops before the other starts and the bass and drums change hands on the same beat. It also re-orders the songs Autoplay lines up, with weights taken from 501 transitions in 28 DJ-made sequences.
 
 Hold the AutoMix button or press ⌥⌘E to open the transition editor. Each plan explains why AutoMix chose it, and you can move the mix point, draw the curves or pick another plan.
 
-The [AutoMix paper](docs/paper/automix-paper.pdf) describes each part and how it was tested against DJ-mixed albums, Spotify's "Mixed By" playlists and published research on 20,765 DJ transitions. The more detailed notes are under [Under the hood](#under-the-hood).
+The [AutoMix paper](docs/paper/automix-paper.pdf) describes version 2.0, the design before the engine in 3.1, and how it was tested against DJ-mixed albums, Spotify's "Mixed By" playlists and published research on 20,765 DJ transitions. The more detailed notes are under [Under the hood](#under-the-hood).
 
 ## FAQ
 
@@ -189,7 +189,7 @@ Scripts/make-dist.sh [version]      # release: dist/Metrolist+.app and dist/Metr
 
 Release builds are ad-hoc signed and not notarised.
 
-- `Models/BeatThis.mlpackage`, the 10 MB Beat This! model, is in the repository, and the build bundles it.
+- `Models/BeatThis.mlpackage`, the 6 MB Beat This! model, is in the repository, and the build bundles it.
 - `Models/HTDemucs.mlpackage`, the HT-Demucs model of about 200 MB, is too large for git. Without it, transitions play whole songs and karaoke is unavailable. To make it, set up the stems environment that [`Tools/ml/README.md`](Tools/ml/README.md) describes, with torch 2.7, demucs 4.0.1 and coremltools 9, then run `convert_demucs.py ../../Models` from `Tools/ml`. `make-dist.sh` bundles the model when it is there.
 
 Metrolist+ is inspired by [Metrolist](https://github.com/MetrolistGroup/Metrolist) for Android. It is a separate Swift app. Several features follow Metrolist's design, but it is not affiliated with, endorsed by or maintained by the Metrolist project.
@@ -213,7 +213,7 @@ Sources/Metrolist/
   App/            app state, settings, storage paths, test and audit commands
   InnerTube/      YouTube Music API, stream resolution, Apple Music artwork
   Playback/       queue, audio engine, media cache, video picture, bit-perfect output
-  Mix/            AutoMix: analysis, beat model, planner, sample lookups, sequencer, engine, stems
+  Mix/            AutoMix: analysis, beat model, learned engine, planner, sample lookups, sequencer, stems
   Concerts/       Ticketmaster, MusicBrainz and Songkick listings, place search
   Lyrics/         lyrics sources, parsing, romanisation
   Library/        library, scrobbling, Discord, content filter
@@ -221,7 +221,7 @@ Sources/Metrolist/
   DeviceConnect/  Metrolist's Device Connect protocol, shared queue
   UI/             SwiftUI views
 Models/           Core ML models
-Tools/            AutoMix ground truth and Python ML tools
+Tools/            AutoMix ground truth, training and test tools
 ```
 
 <details>
@@ -248,11 +248,28 @@ beat-match on the wrong beats. Everything else keeps the built-in grid. A larger
 was measured and made mixes worse, as `Tools/ml/README.md` records. Without the model files the app
 uses the built-in tracker alone.
 
-`Mix/MixPlanner.swift` proposes and ranks transitions for a pair. It looks for cross-fades
-anywhere in either song, placed on phrases with the beats matched. It scores each one for lost
-material, harmony, clashing vocals, energy, and length in seconds, because two full songs on top of
-each other tire quickly. It also looks for hand-overs on lyrics both songs share, dissolves between
-passages that sound alike, and a plain fade. The "Fade only" setting keeps to the last one.
+`Mix/AutoMixer.swift` makes most transitions since version 3.1. It decides on one moment, the bar line
+where the bass changes hands, and builds the rest around it. It scores every pair of bar lines in the
+two songs. The weights, in `Mix/AutoMixerWeights.swift`, come from reference transitions whose songs
+were lined up with the full recordings, so the exact place and the level of each song are known. When
+two passages share the same harmony much more than the rest of the songs do, that match wins over the
+learned score, anywhere in either song.
+
+The level curves are medians of measured transitions. In 29 blends by Apple Music's AutoMix the next
+song's highs come in about six seconds early while the old ones leave, the middle follows, and the
+bass switches in one step. In 21 changes from DJ sets the next record starts on its first beat at full
+level and the old one rings out. AutoMix calls that a drop. It uses one when the tempos don't fit, and
+when the next song opens with its beat and bass, because a blend would cover that opening.
+
+On songs left out of training, the engine put both ends of a blend within two bars of the reference in
+18 % of 45 cases. The planner before it managed 7 %. Always leaving late and entering early also gets
+18 %, so the learned weights help with the order of the choices more than with the exact bar. They rank
+the reference in the best 0.3 % of all places, against 2.3 % for that simple rule. Where a DJ leaves a song in the middle could not be learned from this data, so a drop leaves in
+the last 45 seconds. Of 848 test pairs, 5 % now end in a plain fade. It was 17 % before.
+
+`Mix/MixPlanner.swift` is the earlier planner. It still finds samples and lyrics both songs share, and
+those keep first place. It also supplies the fade and the other proposals in the editor. The "Fade
+only" setting keeps to fades.
 
 The planner also checks whether the next song has sampled the playing one. It judges speed and
 pitch separately, because a producer can slow a sample with or without letting its pitch fall.
@@ -311,10 +328,11 @@ and pitch.
 stems" is on, which is the default, and the model is installed. As soon as the planner decides a
 transition with the beats matched, of two bars or more, it splits the two stretches of the overlap
 into vocals, drums, bass and the rest, and caches them. When both songs sing at once in the overlap,
-the outgoing vocals stop on the beat before the incoming vocals start. The basslines swap halfway,
-and in blends and tempo matches the drums hand over. These rules follow Mosaikbox by Sowula and
-Knees from ISMIR 2024. If the stems are not ready in time, the engine makes the bass swap with the
-EQ. Without the model, transitions play whole songs.
+the outgoing vocals stop on the beat before the incoming vocals start. In blends and drops the
+old vocals, bass and drums end on the bar line where the new ones start. The earlier planner's
+transitions follow the rules of Mosaikbox by Sowula and Knees from ISMIR 2024. Both songs' stems have
+to be ready before the player reads the overlap. If they are not, the whole transition uses the EQ
+instead, so nothing changes part-way. Without the model, transitions play whole songs.
 
 `UI/Player/MixEditorView.swift` is the editor. Drag a waveform to move its mix point, drag curve
 points, or pick a preset or another of AutoMix's proposals. A proposal or preset you pick only

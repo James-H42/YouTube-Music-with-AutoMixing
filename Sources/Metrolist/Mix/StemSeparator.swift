@@ -2,6 +2,7 @@ import Accelerate
 import CoreML
 import CryptoKit
 import Foundation
+import os
 
 /// Splits a stretch of a song into four stems (drums, bass, other, vocals) with HT-Demucs
 /// (Rouard, Massa and Défossez, ICASSP 2023; MIT licence, Meta), run through Core ML from
@@ -36,36 +37,33 @@ final class StemSeparator: @unchecked Sendable {
         var end: Double { start + Double(frames) / rate }
     }
 
-    nonisolated(unsafe) private static var loaded: StemSeparator??
-    private static let loadLock = NSLock()
-    private let model: MLModel
+    private let model: ModelHolder
     private let window: [Float]
-    private let lock = NSLock()
 
     /// The separator, or nil when the model isn't installed (or `METROLIST_STEMS=off`).
-    static var shared: StemSeparator? {
-        loadLock.lock()
-        defer { loadLock.unlock() }
-        if let loaded { return loaded }
-        let separator = ProcessInfo.processInfo.environment["METROLIST_STEMS"] == "off" ? nil : load()
-        loaded = .some(separator)
-        return separator
-    }
+    /// The network itself is loaded when something is separated and released again after a while.
+    static let shared: StemSeparator? = ProcessInfo.processInfo.environment["METROLIST_STEMS"] == "off" ? nil : load()
 
-    /// Loads the model and runs one silent segment in the background, so a slow first run (Core ML
-    /// preparing the GPU; measured at 0.7 s with warm caches on 2026-11-22) doesn't fall on a
-    /// transition.
-    static func warmUp() {
-        guard isInstalled else { return }
+    /// The first time ever, Core ML takes about 20 s to compile the model for the GPU, and
+    /// keeps the result. This gets that over with in the background, once per version of macOS and
+    /// of the app, so that it doesn't fall on a transition. After that the model loads in a second or
+    /// two when a transition is planned, so nothing is loaded at launch.
+    static func prepareFirstUse() {
+        let key = "stemModelPreparedFor"
+        let version = "\(ProcessInfo.processInfo.operatingSystemVersionString)|\(AppIdentity.version)|\(AppPaths.root.path)"
+        guard isInstalled, AppPaths.settings.string(forKey: key) != version else { return }
         DispatchQueue.global(qos: .utility).async {
             let silence = [Float](repeating: 0, count: segment)
-            _ = shared?.separateSegment(left: silence, right: silence)
+            if shared?.separateSegment(left: silence, right: silence) != nil { AppPaths.settings.set(version, forKey: key) }
         }
     }
 
-    static var isInstalled: Bool {
-        BeatModel.modelFolder(containing: "HTDemucs.mlpackage") != nil && ProcessInfo.processInfo.environment["METROLIST_STEMS"] != "off"
-    }
+    /// Whether the model is there to be used. Asking doesn't load it.
+    static var isInstalled: Bool { found && !failed.withLock { $0 } }
+
+    private static let failed = OSAllocatedUnfairLock(initialState: false)
+    private static let found = BeatModel.modelFolder(containing: "HTDemucs.mlpackage") != nil
+        && ProcessInfo.processInfo.environment["METROLIST_STEMS"] != "off"
 
     private static func load() -> StemSeparator? {
         guard let folder = BeatModel.modelFolder(containing: "HTDemucs.mlpackage") else { return nil }
@@ -82,13 +80,16 @@ final class StemSeparator: @unchecked Sendable {
             try? FileManager.default.removeItem(at: compiled)
             do { try FileManager.default.moveItem(at: temporary, to: compiled) } catch { return nil }
         }
-        let configuration = MLModelConfiguration()
-        configuration.computeUnits = .all
-        guard let model = try? MLModel(contentsOf: compiled, configuration: configuration) else { return nil }
-        return StemSeparator(model: model)
+        return StemSeparator(model: ModelHolder(idle: 60) {
+            let configuration = MLModelConfiguration()
+            configuration.computeUnits = .all
+            let model = try? MLModel(contentsOf: compiled, configuration: configuration)
+            if model == nil { failed.withLock { $0 = true } }
+            return model
+        })
     }
 
-    private init(model: MLModel) {
+    private init(model: ModelHolder) {
         self.model = model
         // torch.hann_window(4096), which is periodic.
         window = (0 ..< Self.fft).map { Float(0.5 - 0.5 * cos(2 * Double.pi * Double($0) / Double(Self.fft))) }
@@ -194,19 +195,16 @@ final class StemSeparator: @unchecked Sendable {
     }
 
     private func separateUncached(file: URL, from start: Double, to end: Double) -> Stems? {
-        guard let decoded = AudioDecode.stereo(file: file) else { return nil }
-        let first = max(0, Int(((start - decoded.offset) * decoded.rate).rounded()))
-        let last = min(decoded.left.count, Int(((end - decoded.offset) * decoded.rate).rounded()))
-        guard last - first > Int(decoded.rate) else { return nil }
-        return separate(left: Array(decoded.left[first ..< last]), right: Array(decoded.right[first ..< last]),
-                        rate: decoded.rate, start: Double(first) / decoded.rate + decoded.offset)
+        guard let piece = AudioDecode.stretch(file: file, from: start, to: end) else { return nil }
+        return separate(left: piece.left, right: piece.right, rate: piece.rate, start: piece.start)
     }
 
     /// Stems of a stereo stretch at `rate`, resampled to the model's 44.1 kHz and back.
     func separate(left: [Float], right: [Float], rate: Double, start: Double) -> Stems? {
         guard let inLeft = AudioDecode.resample(left, from: rate, to: Self.modelRate),
               let inRight = AudioDecode.resample(right, from: rate, to: Self.modelRate),
-              let separated = separate44(left: inLeft, right: inRight)
+              // The segments follow one another without giving up the model in between.
+              let separated = model.use({ _ in separate44(left: inLeft, right: inRight) })
         else { return nil }
         var audio: [[[Float]]] = []
         for source in separated {
@@ -252,21 +250,25 @@ final class StemSeparator: @unchecked Sendable {
             var chunkRight = [Float](repeating: 0, count: segment)
             chunkLeft.replaceSubrange(0 ..< count, with: normLeft[offset ..< offset + count])
             chunkRight.replaceSubrange(0 ..< count, with: normRight[offset ..< offset + count])
-            guard let stems = separateSegment(left: chunkLeft, right: chunkRight) else { return nil }
-            for frame in 0 ..< count {
-                let w = weight[frame]
-                total[offset + frame] += w
+            guard let stems = autoreleasepool(invoking: { separateSegment(left: chunkLeft, right: chunkRight) }) else { return nil }
+            weight.withUnsafeBufferPointer { weight in
+                for frame in 0 ..< count { total[offset + frame] += weight[frame] }
                 for source in 0 ..< Self.sources.count {
-                    output[source][0][offset + frame] += w * stems[source][0][frame]
-                    output[source][1][offset + frame] += w * stems[source][1][frame]
+                    for channel in 0 ..< 2 {
+                        stems[source][channel].withUnsafeBufferPointer { stem in
+                            output[source][channel].withUnsafeMutableBufferPointer { sum in
+                                for frame in 0 ..< count { sum[offset + frame] += weight[frame] * stem[frame] }
+                            }
+                        }
+                    }
                 }
             }
             offset += stride
         }
         for source in 0 ..< Self.sources.count {
             for channel in 0 ..< 2 {
-                for frame in 0 ..< length {
-                    output[source][channel][frame] = output[source][channel][frame] / max(total[frame], 1e-8) * deviation + mean
+                output[source][channel].withUnsafeMutableBufferPointer { values in
+                    for frame in 0 ..< length { values[frame] = values[frame] / max(total[frame], 1e-8) * deviation + mean }
                 }
             }
         }
@@ -292,17 +294,13 @@ final class StemSeparator: @unchecked Sendable {
             real.withUnsafeBufferPointer { (magPointer + (channel * 2) * plane).update(from: $0.baseAddress!, count: plane) }
             imaginary.withUnsafeBufferPointer { (magPointer + (channel * 2 + 1) * plane).update(from: $0.baseAddress!, count: plane) }
         }
-        let result: MLFeatureProvider
-        do {
-            lock.lock()
-            defer { lock.unlock() }
-            result = try model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["mix": mix, "mag": mag]))
-        } catch {
-            return nil
-        }
+        guard let result = model.use({ try? $0.prediction(from: MLDictionaryFeatureProvider(dictionary: ["mix": mix, "mag": mag])) }) else { return nil }
         guard let spec = result.featureValue(for: "spec")?.multiArrayValue, let wave = result.featureValue(for: "wave")?.multiArrayValue else { return nil }
-        let specValues = Self.floats(spec)
-        let waveValues = Self.floats(wave)
+        return Self.withFloats(spec) { spec in Self.withFloats(wave) { wave in stems(spec: spec, wave: wave) } }
+    }
+
+    /// The network's two outputs made into [source][channel][frame].
+    private func stems(spec: UnsafeBufferPointer<Float>, wave: UnsafeBufferPointer<Float>) -> [[[Float]]] {
         let plane = Self.bins * Self.frames
         var stems: [[[Float]]] = []
         for source in 0 ..< Self.sources.count {
@@ -310,13 +308,10 @@ final class StemSeparator: @unchecked Sendable {
             for channel in 0 ..< 2 {
                 // spec: [1, sources, channels * 2, bins, frames]; wave: [1, sources, channels, samples].
                 let base = (source * 4 + channel * 2) * plane
-                let real = Array(specValues[base ..< base + plane])
-                let imaginary = Array(specValues[base + plane ..< base + 2 * plane])
-                var signal = inverse(real: real, imaginary: imaginary)
+                var signal = inverse(real: UnsafeBufferPointer(rebasing: spec[base ..< base + plane]),
+                                     imaginary: UnsafeBufferPointer(rebasing: spec[base + plane ..< base + 2 * plane]))
                 let waveBase = (source * 2 + channel) * Self.segment
-                waveValues.withUnsafeBufferPointer { pointer in
-                    vDSP_vadd(signal, 1, pointer.baseAddress! + waveBase, 1, &signal, 1, vDSP_Length(Self.segment))
-                }
+                vDSP_vadd(signal, 1, wave.baseAddress! + waveBase, 1, &signal, 1, vDSP_Length(Self.segment))
                 channels.append(signal)
             }
             stems.append(channels)
@@ -324,14 +319,15 @@ final class StemSeparator: @unchecked Sendable {
         return stems
     }
 
-    /// An MLMultiArray's values in logical (row-major) order, whatever its strides and type.
-    private static func floats(_ array: MLMultiArray) -> [Float] {
+    /// Reads an MLMultiArray's values in logical (row-major) order, whatever its strides and
+    /// type, in place when they are already laid out that way.
+    private static func withFloats<Result>(_ array: MLMultiArray, _ body: (UnsafeBufferPointer<Float>) -> Result) -> Result {
         let count = array.count
         let shape = array.shape.map(\.intValue)
         let strides = array.strides.map(\.intValue)
         let contiguous = strides == (0 ..< shape.count).map { index in shape[(index + 1)...].reduce(1, *) }
         if array.dataType == .float32, contiguous {
-            return Array(UnsafeBufferPointer(start: array.dataPointer.bindMemory(to: Float.self, capacity: count), count: count))
+            return body(UnsafeBufferPointer(start: array.dataPointer.bindMemory(to: Float.self, capacity: count), count: count))
         }
         var result = [Float](repeating: 0, count: count)
         var index = [Int](repeating: 0, count: shape.count)
@@ -348,7 +344,7 @@ final class StemSeparator: @unchecked Sendable {
             default: result[flat] = array.dataPointer.bindMemory(to: Float.self, capacity: offset + 1)[offset]
             }
         }
-        return result
+        return result.withUnsafeBufferPointer(body)
     }
 
     // MARK: - STFT as HTDemucs._spec / _ispec do it
@@ -392,7 +388,7 @@ final class StemSeparator: @unchecked Sendable {
     }
 
     /// Inverse of `spectrogram`: `segment` samples.
-    func inverse(real: [Float], imaginary: [Float]) -> [Float] {
+    func inverse(real: UnsafeBufferPointer<Float>, imaginary: UnsafeBufferPointer<Float>) -> [Float] {
         let columns = Self.frames + 4  // two empty frames each side, as HTDemucs._ispec pads
         let pad = Self.hop / 2 * 3
         let total = Self.hop * Self.frames + 2 * pad  // length asked of istft

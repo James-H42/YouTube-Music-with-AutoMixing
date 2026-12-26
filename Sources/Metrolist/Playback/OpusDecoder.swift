@@ -5,6 +5,11 @@ final class OpusDecoder {
     let outputFormat: AVAudioFormat
     private let inputFormat: AVAudioFormat
     private let converter: AVAudioConverter
+    /// The packet being decoded and its audio. A song is some 50 packets a second, so these are
+    /// made once and used for every packet.
+    private var compressed: AVAudioCompressedBuffer
+    /// An Opus packet holds at most 120 ms of audio.
+    private let output: AVAudioPCMBuffer
 
     init?(channels: Int) {
         var description = AudioStreamBasicDescription(
@@ -21,11 +26,14 @@ final class OpusDecoder {
         guard
             let input = AVAudioFormat(streamDescription: &description),
             let output = AVAudioFormat(standardFormatWithSampleRate: 48_000, channels: 2),
-            let converter = AVAudioConverter(from: input, to: output)
+            let converter = AVAudioConverter(from: input, to: output),
+            let decoded = AVAudioPCMBuffer(pcmFormat: output, frameCapacity: 5_760)
         else { return nil }
         inputFormat = input
         outputFormat = output
         self.converter = converter
+        self.output = decoded
+        compressed = AVAudioCompressedBuffer(format: input, packetCapacity: 1, maximumPacketSize: 2_048)
     }
 
     func reset() {
@@ -44,9 +52,14 @@ final class OpusDecoder {
         return output
     }
 
+    /// Decodes one packet. The buffer returned is the decoder's own and holds this packet's audio
+    /// only until the next call: copy what is to be kept.
     func decode(_ packet: Data) -> AVAudioPCMBuffer? {
         guard !packet.isEmpty else { return nil }
-        let compressed = AVAudioCompressedBuffer(format: inputFormat, packetCapacity: 1, maximumPacketSize: packet.count)
+        if packet.count > compressed.maximumPacketSize {
+            compressed = AVAudioCompressedBuffer(format: inputFormat, packetCapacity: 1, maximumPacketSize: packet.count * 2)
+        }
+        let compressed = self.compressed
         packet.withUnsafeBytes { raw in
             compressed.data.copyMemory(from: raw.baseAddress!, byteCount: packet.count)
         }
@@ -58,8 +71,7 @@ final class OpusDecoder {
             mDataByteSize: UInt32(packet.count)
         )
 
-        // An Opus packet holds at most 120 ms of audio.
-        guard let output = AVAudioPCMBuffer(pcmFormat: outputFormat, frameCapacity: 5_760) else { return nil }
+        output.frameLength = 0
         var supplied = false
         var error: NSError?
         let status = converter.convert(to: output, error: &error) { _, outStatus in

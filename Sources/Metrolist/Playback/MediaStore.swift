@@ -7,6 +7,11 @@ final class FileByteSource: ByteSource {
     private let handle: FileHandle?
     private let size: Int64
     private let lock = NSLock()
+    /// The part of the file read last. A song is read as a few hundred bytes at a time, in
+    /// order, so most reads are answered from here rather than by the file system.
+    private var window = Data()
+    private var windowStart: Int64 = 0
+    private static let windowSize = 64 * 1024
 
     init(url: URL) {
         self.url = url
@@ -20,8 +25,15 @@ final class FileByteSource: ByteSource {
     func read(offset: Int64, length: Int) -> Data? {
         guard let handle, offset >= 0, offset + Int64(length) <= size else { return nil }
         return lock.withLock {
-            try? handle.seek(toOffset: UInt64(offset))
-            return try? handle.read(upToCount: length)
+            if offset < windowStart || offset + Int64(length) > windowStart + Int64(window.count) {
+                try? handle.seek(toOffset: UInt64(offset))
+                guard length < Self.windowSize else { return try? handle.read(upToCount: length) }
+                guard let read = try? handle.read(upToCount: Self.windowSize), read.count >= length else { return nil }
+                window = read
+                windowStart = offset
+            }
+            let start = window.startIndex + Int(offset - windowStart)
+            return window[start ..< start + length]
         }
     }
 }
@@ -240,16 +252,23 @@ final class MediaStore {
     @ObservationIgnored var protectedId: String?
 
     private static let maxConcurrentDownloads = 3
+    /// Writes the index of files, one version after another.
+    private nonisolated static let writer = DispatchQueue(label: "metrolist.media-writer", qos: .utility)
 
     init() {
+        let names = (try? FileManager.default.contentsOfDirectory(atPath: AppPaths.media.path)) ?? []
         if let data = try? Data(contentsOf: AppPaths.mediaIndex),
            let saved = try? JSONDecoder().decode([String: MediaRecord].self, from: data) {
-            records = saved.filter { FileManager.default.fileExists(atPath: AppPaths.media.appendingPathComponent($0.value.fileName).path) }
+            // One listing of the folder answers for most files. A name it doesn't have as written
+            // (another way of composing an accent, say) is asked for itself.
+            let present = Set(names)
+            records = saved.filter {
+                present.contains($0.value.fileName) || FileManager.default.fileExists(atPath: AppPaths.media.appendingPathComponent($0.value.fileName).path)
+            }
         }
         // Remove partial files left behind by a previous session.
-        let files = (try? FileManager.default.contentsOfDirectory(at: AppPaths.media, includingPropertiesForKeys: nil)) ?? []
-        for file in files where file.lastPathComponent.contains(".part.") {
-            try? FileManager.default.removeItem(at: file)
+        for name in names where name.contains(".part.") {
+            try? FileManager.default.removeItem(at: AppPaths.media.appendingPathComponent(name))
         }
     }
 
@@ -578,8 +597,11 @@ final class MediaStore {
         saveTask = Task { [weak self] in
             try? await Task.sleep(for: .milliseconds(400))
             guard !Task.isCancelled, let self else { return }
-            if let data = try? JSONEncoder().encode(self.records) {
-                try? data.write(to: AppPaths.mediaIndex, options: .atomic)
+            let records = self.records
+            Self.writer.async {
+                if let data = try? JSONEncoder().encode(records) {
+                    try? data.write(to: AppPaths.mediaIndex, options: .atomic)
+                }
             }
         }
     }

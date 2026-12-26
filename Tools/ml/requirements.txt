@@ -28,3 +28,4 @@ torch==2.15.0
 torchaudio==2.11.1
 tqdm==4.70.1
 typing_extensions==4.16.0
+yt-dlp[default]>=2026.12.12  # transition_dataset.py; keep it current, YouTube breaks old versions

@@ -1,5 +1,6 @@
 import AppKit
 import Foundation
+import Observation
 import SwiftUI
 
 /// `--featuretest`: offline checks for the features added on 2026-11-19. Run it with
@@ -27,6 +28,7 @@ enum FeatureTests {
         }
         albumQueue()
         sidebarOrder()
+        librarySaving()
         csvParsing()
         filterCounts()
         headerCrop()
@@ -71,6 +73,47 @@ enum FeatureTests {
         let fallback = MixEngine.withoutStems(plan, outgoing: true, incoming: false)
         check(fallback.outgoing.bass.isConstant && fallback.incoming.bass.value(at: 0.2) < 0.01 && fallback.incoming.bass.value(at: 0.8) > 0.99,
               "a side without its stems swaps its bass on the EQ")
+
+        // 2026-12-23, the learned engine: both sides' stems in time, or the whole transition without.
+        check(MixEngine.stemsInTime(readUpTo: 98, playedUpTo: 95, rate: 1, outStart: 100), "stems ready before the deck reads the overlap are used")
+        check(!MixEngine.stemsInTime(readUpTo: 100.5, playedUpTo: 97.6, rate: 1, outStart: 100), "stems are not used once the deck has read into the overlap")
+        check(!MixEngine.stemsInTime(readUpTo: 99.5, playedUpTo: 99, rate: 1, outStart: 100), "nor when there is no time to cue the next song again")
+        func together(_ voices: (old: MixCurve, new: MixCurve), _ a: [ClosedRange<Double>], _ b: [ClosedRange<Double>]) -> Double {
+            (0 ... 400).reduce(0.0) { most, step in
+                let x = Double(step) / 400
+                let old = a.contains { $0.contains(x) } ? voices.old.value(at: x) : 0
+                let new = b.contains { $0.contains(x) } ? voices.new.value(at: x) : 0
+                return max(most, min(old, new))
+            }
+        }
+        for (a, b) in [([0.0 ... 1.0], [0.0 ... 1.0]), ([0.1 ... 0.5], [0.3 ... 1.0]), ([0.0 ... 0.84], [0.9 ... 1.0]), ([0.2 ... 1.0], [0.85 ... 1.0])] {
+            let voices = MixEngine.vocalLanes(singingA: a, singingB: b, swap: 0.8, beats: 20)
+            check(together(voices, a, b) < 0.51 && voices.old.value(at: 0.86) < 0.001, "never two singers at once, and the old one is gone by the beat after the swap",
+                  "old \(a) new \(b): \(together(voices, a, b))")
+        }
+        let free = MixEngine.vocalLanes(singingA: [], singingB: [0 ... 1], swap: 0.8, beats: 20)
+        check(free.new.value(at: 0.01) > 0.99, "a new voice with nobody singing over it is heard from the start")
+
+        // 2026-12-23: the drop. The next song starts at full level at its own speed; the old one's
+        // voice, bass and drums end there, and its stems are separated although no tempo is matched.
+        let beats = (0 ..< 400).map { Double($0) * 0.5 }
+        func track(shift: Int) -> TrackAnalysis {
+            var x = TrackAnalysis(duration: 200, bpm: 120, beatConfidence: 1, beats: beats, beatStrength: beats.map { _ in 1 }, downbeatPhase: 0, key: 0,
+                                  isMinor: false, keyConfidence: 1, energy: [Float](repeating: 1, count: 400), audibleStart: 0, audibleEnd: 199, introEnd: 0, outroStart: 190)
+            x.beatChroma = FloatMatrix(rows: 400, columns: 12, values: (0 ..< 4800).map { ($0 % 12 + $0 / 192 + shift) % 7 == 0 ? 1 : 0.1 })
+            x.beatTimbre = FloatMatrix(rows: 400, columns: 7, values: [Float](repeating: 0, count: 2800))
+            x.beatLow = [Float](repeating: 1, count: 400); x.beatMid = x.beatLow; x.beatHigh = x.beatLow
+            x.boundaries = stride(from: 0, to: 400, by: 32).map { $0 }
+            return x
+        }
+        let (one, two) = (AutoMixer.Bars(track(shift: 0)), AutoMixer.Bars(track(shift: 3)))
+        if let drop = AutoMixer.drop(one, two, AutoMixer.Match(one, two), stems: true), let swap = drop.swap {
+            check(!drop.sync && drop.incoming.volume.value(at: 0) == 1 && drop.rates(at: 0.5, glide: true).incoming == 1, "a drop starts the next song at full level and at its own speed")
+            check(drop.outgoing.volume.value(at: 1) == 0 && drop.duration(glide: true) * (1 - swap) <= 2.41, "the old song's tail is over within one bar", "\(drop.duration(glide: true)) s")
+            check(MixEngine.usesStems(drop) && [drop.outgoingStems!.vocals, drop.outgoingStems!.bass, drop.outgoingStems!.drums].allSatisfy { $0.value(at: swap + 0.001) < 0.001 },
+                  "its voice, bass and drums end where the new song begins")
+            check(one.time.contains { abs($0 - (drop.outStart + swap * drop.seconds)) < 0.01 }, "it lands on a bar line of the old song")
+        } else { check(false, "two steady songs can be dropped into each other") }
     }
 
     private static func song(_ id: String, album: String?) -> Song {
@@ -140,6 +183,29 @@ enum FeatureTests {
         let sidebar = fresh.sidebarPlaylists.map(\.id)
         check(sidebar.filter { $0.contains("PLBbS0ZVq4_W0") }.isEmpty && sidebar.count == 3, "and the sidebar lists it once", sidebar.description)
         check(LibraryStore.trackCount(of: PlaylistItem(id: "x", title: "x", subtitle: "Someone • 1,204 songs")) == 1204, "song counts with separators are read")
+    }
+
+    /// The library saves in the background: a save asked for straight away must still win, and only
+    /// what changed is reported to views.
+    private static func librarySaving() {
+        try? FileManager.default.removeItem(at: AppPaths.library)
+        let library = LibraryStore()
+        let known = song("save-1", album: "Album")
+        library.remember([known])
+        for name in ["A", "B", "C"] { library.createPlaylist(name: name) }
+        library.saveNow()
+        check(LibraryStore().playlists.map(\.name) == library.playlists.map(\.name) && LibraryStore().song("save-1") == known, "a save asked for now is on disk when it returns")
+        let written = try? FileManager.default.attributesOfItem(atPath: AppPaths.library.path)[.systemFileNumber] as? Int
+        library.remember([known])
+        RunLoop.main.run(until: Date().addingTimeInterval(1))
+        let later = try? FileManager.default.attributesOfItem(atPath: AppPaths.library.path)[.systemFileNumber] as? Int
+        check(written != nil && written == later, "remembering a song that hasn't changed writes nothing")
+        var songsChanged = false
+        withObservationTracking { _ = library.song("save-1") } onChange: { songsChanged = true }
+        library.createPlaylist(name: "D")
+        check(!songsChanged, "a new playlist doesn't redraw what shows a song")
+        library.remember([song("save-2", album: nil)])
+        check(songsChanged, "a new song does")
     }
 
     /// Artist header: a square portrait in a wide header is cropped around the faces.

@@ -1,7 +1,7 @@
 {
   "checkpoint": "small0",
   "beatThisCommit": "b95c8ab",
-  "precision": "float32",
+  "precision": "float16",
   "sampleRate": 22050,
   "nFFT": 1024,
   "hop": 441,

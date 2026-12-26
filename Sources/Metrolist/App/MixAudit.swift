@@ -80,6 +80,7 @@ enum MixAudit {
         if let value = option("--standout").flatMap(Double.init) { MixPlanner.unlinkedStretchStandout = value }
         if let value = option("--latest-entry").flatMap(Double.init) { MixPlanner.unlinkedStretchLatestEntry = value }
         if arguments.contains("--no-record-guess") { MixPlanner.unlinkedRecordGuess = false }
+        if arguments.contains("--earlier-engine") { MixPlanner.learnedEngine = false }
         if arguments.contains("--no-gate") { MixPlanner.sampleGateEnabled = false }
         if let value = option("--ramp").flatMap(Double.init) { MixPlanner.rampMaxStretch = value }
         if let value = option("--tempo-cap").flatMap(Double.init) { MixPlanner.tempoMatchMaxStretch = value }

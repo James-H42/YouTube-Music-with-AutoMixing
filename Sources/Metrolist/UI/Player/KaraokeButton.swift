@@ -9,7 +9,7 @@ struct KaraokeButton: View {
     var size: CGFloat = 14
 
     var body: some View {
-        let reason = Karaoke.reason(song: model.player.currentSong, bitPerfect: model.settings.bitPerfect, hasModel: StemSeparator.shared != nil)
+        let reason = Karaoke.reason(song: model.player.currentSong, bitPerfect: model.settings.bitPerfect, hasModel: StemSeparator.isInstalled)
         Button {
             showing.toggle()
         } label: {

@@ -346,8 +346,34 @@ enum MixPlanner {
         candidates(from: a, to: b, lyricsA: lyricsA, lyricsB: lyricsB, options: options).first
     }
 
-    /// Ranked transitions between two tracks, best first.
+    /// Whether `AutoMixer`, the engine learned from reference transitions, leads. Off for
+    /// comparison (`--mixaudit --earlier-engine`).
+    nonisolated(unsafe) static var learnedEngine = true
+
+    /// Ranked transitions between two tracks, best first. `AutoMixer` leads. What it cannot know is
+    /// kept from the earlier planner: a sample or shared words found as the best move, and the fade
+    /// for songs whose beats cannot be matched. The earlier planner's other ideas follow as alternatives.
     static func candidates(from a: TrackAnalysis, to b: TrackAnalysis, lyricsA: Lyrics? = nil, lyricsB: Lyrics? = nil, options: MixOptions = MixOptions()) -> [MixPlan] {
+        let earlier = earlierCandidates(from: a, to: b, lyricsA: lyricsA, lyricsB: lyricsB, options: options)
+        guard learnedEngine, options.style == .smart, a.duration > 45, b.duration > 30 else { return earlier }
+        let lead = switch options.length { case .short: 4.5; case .medium: AutoMixer.before; case .long: 10.0 }
+        let learned = AutoMixer.plans(from: a, to: b, stems: options.stems, lead: lead).map { plan in
+            var plan = plan
+            let note = plan.note
+            plan = describe(plan, a, b)
+            plan.note = note
+            return plan
+        }
+        guard !learned.isEmpty else { return earlier }
+        let shared = earlier.prefix(1).filter { $0.reason == .sample || $0.reason == .lyrics }
+        var result = Array(shared) + learned
+        for plan in earlier.dropFirst(shared.count) where result.count < 6 {
+            if !result.contains(where: { abs($0.outStart - plan.outStart) < 4 && abs($0.inPoint - plan.inPoint) < 4 }) { result.append(plan) }
+        }
+        return result
+    }
+
+    private static func earlierCandidates(from a: TrackAnalysis, to b: TrackAnalysis, lyricsA: Lyrics? = nil, lyricsB: Lyrics? = nil, options: MixOptions = MixOptions()) -> [MixPlan] {
         guard a.duration > 45, b.duration > 30 else { return [] }
         let fadeOut = ending(a, b, options: options)
         if options.style == .fade { return [fadeOut].compactMap { $0 } }
@@ -1360,7 +1386,15 @@ enum MixPlanner {
             let fresh = synced(a, b, outStart: plan.outStart, inPoint: plan.inPoint, beats: max(plan.beats, 4), forced: plan.forceSync == true && plan.sync)
             plan.periodA = fresh.periodA
             plan.periodB = fresh.periodB
-            if plan.sync, !fresh.sync { plan.sync = false }
+            if plan.swap != nil, plan.sync {
+                // `AutoMixer` also matches tempos counted 3:2 or 4:3, by the tempo around the join.
+                let x = AutoMixer.period(a, from: plan.outStart - 4, to: plan.outStart + 8) ?? fresh.periodA
+                let y = AutoMixer.period(b, from: plan.inPoint, to: plan.inPoint + 12) ?? fresh.periodB
+                let ratio = AutoMixer.beatRatio(x, y)
+                plan.periodA = x
+                plan.periodB = y * ratio.multiple
+                if ratio.stretch > AutoMixer.maxStretch, plan.forceSync != true { plan.sync = false }
+            } else if plan.sync, !fresh.sync { plan.sync = false }
             // A change of key is always made before the overlap, never during it.
             let bend = plan.outgoingPitch ?? 0
             plan.approach = bend == 0 ? nil : approachLength(rate: 1, pitch: bend)
@@ -1489,7 +1523,7 @@ enum MixPlanner {
             case .sample: kind = plan.known != nil ? "Known sample" : "Sample match"
             case .tempo: kind = "Tempo match"
             case .ending: kind = "Fade"
-            case .structure, .manual: kind = plan.outgoing.bass.isConstant ? "Mix" : "Blend"
+            case .structure, .manual: kind = plan.swap != nil ? (plan.sync ? "Blend" : "Drop") : plan.outgoing.bass.isConstant ? "Mix" : "Blend"
             }
         }
         let duration = plan.duration(glide: true)

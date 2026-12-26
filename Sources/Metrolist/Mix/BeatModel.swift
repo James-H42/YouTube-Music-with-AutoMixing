@@ -22,24 +22,14 @@ final class BeatModel: @unchecked Sendable {
 
     /// Identifies the model's weights, so analyses made with another model are redone.
     let identity: String
-    private let model: MLModel
+    private let model: ModelHolder
     private let window: [Float]
     /// 513 × 128, row-major (frequency bins × mel bands).
     private let filterbank: [Float]
-    private let lock = NSLock()
-
-    nonisolated(unsafe) private static var loaded: BeatModel??
-    private static let loadLock = NSLock()
 
     /// The model, or nil when it isn't installed (or `METROLIST_BEATMODEL=off`).
-    static var shared: BeatModel? {
-        loadLock.lock()
-        defer { loadLock.unlock() }
-        if let loaded { return loaded }
-        let model = ProcessInfo.processInfo.environment["METROLIST_BEATMODEL"] == "off" ? nil : load()
-        loaded = .some(model)
-        return model
-    }
+    /// The network itself is loaded when a song is analysed and released again soon after.
+    static let shared: BeatModel? = ProcessInfo.processInfo.environment["METROLIST_BEATMODEL"] == "off" ? nil : load()
 
     /// Where the model folder is: `METROLIST_MODELS`, the app's Resources, or a `Models` folder
     /// beside the executable or a few levels above it (the repository, for debug builds).
@@ -80,15 +70,21 @@ final class BeatModel: @unchecked Sendable {
             try? FileManager.default.removeItem(at: compiled)
             do { try FileManager.default.moveItem(at: temporary, to: compiled) } catch { return nil }
         }
-        let configuration = MLModelConfiguration()
-        configuration.computeUnits = .cpuAndNeuralEngine
-        guard let model = (try? MLModel(contentsOf: compiled, configuration: configuration))
-            ?? (try? MLModel(contentsOf: compiled, configuration: { let c = MLModelConfiguration(); c.computeUnits = .cpuOnly; return c }()))
-        else { return nil }
+        // In half precision on the GPU a song takes a quarter of the time it took in full
+        // precision on the processor, for the same analysis (48 of 48 songs, 2026-12-22). Not the
+        // Neural Engine: compiling for it took 50 s and 5 GB.
+        let model = ModelHolder(idle: 5) {
+            for units in [MLComputeUnits.cpuAndGPU, .cpuOnly] {
+                let configuration = MLModelConfiguration()
+                configuration.computeUnits = units
+                if let model = try? MLModel(contentsOf: compiled, configuration: configuration) { return model }
+            }
+            return nil
+        }
         return BeatModel(identity: identity, model: model, window: window, filterbank: filterbank)
     }
 
-    private init(identity: String, model: MLModel, window: [Float], filterbank: [Float]) {
+    private init(identity: String, model: ModelHolder, window: [Float], filterbank: [Float]) {
         self.identity = identity
         self.model = model
         self.window = window
@@ -173,31 +169,36 @@ final class BeatModel: @unchecked Sendable {
         var beat = [Float](repeating: -1_000, count: frames)
         var downbeat = [Float](repeating: -1_000, count: frames)
         guard let input = try? MLMultiArray(shape: [1, NSNumber(value: chunk), NSNumber(value: Self.mels)], dataType: .float32) else { return nil }
-        lock.lock()
-        defer { lock.unlock() }
-        // Earlier chunks win where two overlap ("keep first"), so go backwards.
-        for start in starts.reversed() {
-            let pointer = input.dataPointer.bindMemory(to: Float.self, capacity: chunk * Self.mels)
-            pointer.update(repeating: 0, count: chunk * Self.mels)
-            for row in 0 ..< chunk {
-                let source = start + row
-                guard source >= 0, source < frames else { continue }
-                spectrogram.values.withUnsafeBufferPointer { values in
-                    (pointer + row * Self.mels).update(from: values.baseAddress! + source * Self.mels, count: Self.mels)
+        let done: Void? = model.use { model in
+            // Earlier chunks win where two overlap ("keep first"), so go backwards.
+            for start in starts.reversed() {
+                let pointer = input.dataPointer.bindMemory(to: Float.self, capacity: chunk * Self.mels)
+                pointer.update(repeating: 0, count: chunk * Self.mels)
+                for row in 0 ..< chunk {
+                    let source = start + row
+                    guard source >= 0, source < frames else { continue }
+                    spectrogram.values.withUnsafeBufferPointer { values in
+                        (pointer + row * Self.mels).update(from: values.baseAddress! + source * Self.mels, count: Self.mels)
+                    }
                 }
+                let predicted: Bool = autoreleasepool {
+                    guard let output = try? model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["spect": input])),
+                          let beats = output.featureValue(for: "beat")?.multiArrayValue,
+                          let downbeats = output.featureValue(for: "downbeat")?.multiArrayValue
+                    else { return false }
+                    for row in border ..< chunk - border {
+                        let target = start + row
+                        guard target >= 0, target < frames else { continue }
+                        beat[target] = beats[row].floatValue
+                        downbeat[target] = downbeats[row].floatValue
+                    }
+                    return true
+                }
+                guard predicted else { return nil }
             }
-            guard let output = try? model.prediction(from: MLDictionaryFeatureProvider(dictionary: ["spect": input])),
-                  let beats = output.featureValue(for: "beat")?.multiArrayValue,
-                  let downbeats = output.featureValue(for: "downbeat")?.multiArrayValue
-            else { return nil }
-            for row in border ..< chunk - border {
-                let target = start + row
-                guard target >= 0, target < frames else { continue }
-                beat[target] = beats[row].floatValue
-                downbeat[target] = downbeats[row].floatValue
-            }
+            return ()
         }
-        return (beat, downbeat)
+        return done == nil ? nil : (beat, downbeat)
     }
 
     /// Peaks of a logit curve: local maxima within ±70 ms that are above even odds, with

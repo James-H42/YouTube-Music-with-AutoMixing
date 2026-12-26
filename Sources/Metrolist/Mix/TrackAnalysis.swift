@@ -231,54 +231,26 @@ actor TrackAnalyzer {
 
     /// Decodes a file to mono at roughly 12 kHz, which is plenty for rhythm and harmony.
     static func decodeMono(file: URL) -> (samples: [Float], rate: Double)? {
-        if file.pathExtension.lowercased() == "webm" {
-            let demuxer = WebMDemuxer(source: FileByteSource(url: file))
-            var decoder: OpusDecoder?
-            var samples: [Float] = []
-            samples.reserveCapacity(12_000 * 300)
-            var sum: Float = 0
-            var count = 0
-            while case .packet(let packet) = demuxer.next() {
-                if decoder == nil { decoder = OpusDecoder(channels: demuxer.track?.channels ?? 2) }
-                guard let buffer = decoder?.decode(packet.data), let channels = buffer.floatChannelData else { continue }
-                let left = channels[0]
-                let right = channels[min(1, Int(buffer.format.channelCount) - 1)]
-                for frame in 0 ..< Int(buffer.frameLength) {
-                    sum += (left[frame] + right[frame]) * 0.5
-                    count += 1
-                    if count == 4 {
-                        samples.append(sum * 0.25)
-                        sum = 0
-                        count = 0
-                    }
-                }
-            }
-            return samples.count > 12_000 * 10 ? (samples, 12_000) : nil
-        }
+        AudioDecode.mono(file: file).flatMap { decimate($0.samples, rate: $0.rate) }
+    }
 
-        guard let audio = try? AVAudioFile(forReading: file) else { return nil }
-        let format = audio.processingFormat
-        let factor = max(1, Int((format.sampleRate / 11_000).rounded(.down)))
-        guard let buffer = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: 16_384) else { return nil }
-        var samples: [Float] = []
-        var sum: Float = 0
-        var count = 0
-        while audio.framePosition < audio.length, (try? audio.read(into: buffer)) != nil, buffer.frameLength > 0,
-              let channels = buffer.floatChannelData {
-            let left = channels[0]
-            let right = channels[min(1, Int(format.channelCount) - 1)]
-            for frame in 0 ..< Int(buffer.frameLength) {
-                sum += (left[frame] + right[frame]) * 0.5
-                count += 1
-                if count == factor {
-                    samples.append(sum / Float(factor))
-                    sum = 0
-                    count = 0
+    /// Full-rate mono brought down to 11 kHz or a little more by averaging whole groups of
+    /// samples (four at 48 kHz). Nil for less than ten seconds of audio.
+    private static func decimate(_ samples: [Float], rate: Double) -> (samples: [Float], rate: Double)? {
+        let factor = max(1, Int((rate / 11_000).rounded(.down)))
+        let count = samples.count / factor
+        let reduced = [Float](unsafeUninitializedCapacity: count) { target, filled in
+            samples.withUnsafeBufferPointer { source in
+                for index in 0 ..< count {
+                    var sum: Float = 0
+                    for offset in index * factor ..< (index + 1) * factor { sum += source[offset] }
+                    target[index] = sum / Float(factor)
                 }
             }
+            filled = count
         }
-        let rate = format.sampleRate / Double(factor)
-        return Double(samples.count) > rate * 10 ? (samples, rate) : nil
+        let reducedRate = rate / Double(factor)
+        return Double(count) > reducedRate * 10 ? (reduced, reducedRate) : nil
     }
 
     // MARK: - Analysis
@@ -301,11 +273,14 @@ actor TrackAnalyzer {
     }
 
     static func analyze(file: URL, videoId: String? = nil) -> TrackAnalysis? {
-        guard let (samples, rate) = decodeMono(file: file) else { return nil }
+        // The song is decoded once, for the measurements below and for the beat model.
+        guard var full = AudioDecode.mono(file: file), let (samples, rate) = decimate(full.samples, rate: full.rate) else { return nil }
         if let grid = suppliedGrid(videoId: videoId) { return analyze(samples: samples, rate: rate, grid: grid) }
         // The beat model, when installed, finds beats and bar lines one by one.
-        if let model = BeatModel.shared, let audio = AudioDecode.mono(file: file, rate: BeatModel.rate), let found = model.grid(samples: audio) {
-            return analyze(samples: samples, rate: rate, grid: found.grid)
+        if let model = BeatModel.shared, let audio = AudioDecode.resample(full.samples, from: full.rate, to: BeatModel.rate) {
+            // Some 45 MB for a four-minute song, no longer needed.
+            full.samples = []
+            if let found = model.grid(samples: audio) { return analyze(samples: samples, rate: rate, grid: found.grid) }
         }
         return analyze(samples: samples, rate: rate)
     }

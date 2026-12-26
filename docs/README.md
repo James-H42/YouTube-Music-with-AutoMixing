@@ -5,7 +5,8 @@ README uses.
 
 ## Papers
 
-- [`paper/automix-paper.pdf`](paper/automix-paper.pdf) describes AutoMix version 2.0: its design,
+- [`paper/automix-paper.pdf`](paper/automix-paper.pdf) describes AutoMix version 2.0, before the
+  learned engine of version 3.1: its design,
   how its parts work together, how it was tested, what was measured and what it can't yet do.
   The LaTeX source is `paper/automix-paper.tex`. `paper/FACTS.md` lists the source in the code or
   the measurement run behind each fact the paper states.
@@ -20,7 +21,8 @@ README uses.
 - [`AUTOMIX_BRANCH_MERGE_GUIDE.md`](AUTOMIX_BRANCH_MERGE_GUIDE.md) records what the AutoMix
   redevelopment of 21 November 2026 changed and why.
 - [`../Tools/ml/README.md`](../Tools/ml/README.md) explains the Python tools for the beat model,
-  the stem model, the sample gate and the queue order.
+  the stem model, the sample gate and the queue order, and how the engine of version 3.1 was trained
+  and tested. [`../Tools/automix/`](../Tools/automix/) builds that engine on its own.
 
 ## Design notes
 
@@ -33,7 +35,8 @@ README uses.
 - [`Casting threat model.md`](Casting%20threat%20model.md): why casting was left out.
 - [`UPSTREAM_REVIEW_v3.md`](UPSTREAM_REVIEW_v3.md): fixes from upstream Metrolist considered for 3.0.
 - [`automix-progress.md`](automix-progress.md): the session log of the AutoMix redevelopment.
-- [`RELEASE_NOTES_v3.0.md`](RELEASE_NOTES_v3.0.md): what changed in 3.0.
+- [`RELEASE_NOTES_v3.1.md`](RELEASE_NOTES_v3.1.md) and
+  [`RELEASE_NOTES_v3.0.md`](RELEASE_NOTES_v3.0.md): what changed in each version.
 - [`marketing/`](marketing/): the generator for the README images (`build.py`).
 
 ## Working on the code
